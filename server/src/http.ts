@@ -1,0 +1,231 @@
+import fs from 'node:fs'
+import http from 'node:http'
+import path from 'node:path'
+import { acknowledge, snooze, unsnooze } from './alerts.ts'
+import { ENV, RULE_INFO } from './config.ts'
+import { getSettings, kvGet, saveSettings } from './db.ts'
+import { discordChannels, discordGuilds, sendReport } from './discord.ts'
+import { exposureState } from './exposure.ts'
+import { history, RANGE_SECONDS } from './history.ts'
+import { onSample, ring } from './live.ts'
+import { buildReport, type ReportKind } from './reports.ts'
+import { snapshot } from './snapshot.ts'
+import type { HistoryRange, Settings, SettingsPayload } from './types.ts'
+import { checkDueSources } from './updates.ts'
+import { errMsg, log } from './util.ts'
+
+class HttpError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.json': 'application/json',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.otf': 'font/otf',
+  '.txt': 'text/plain; charset=utf-8',
+}
+
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+}
+
+function send(res: http.ServerResponse, status: number, body: unknown): void {
+  const json = JSON.stringify(body)
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...SECURITY_HEADERS })
+  res.end(json)
+}
+
+async function readJson<T>(req: http.IncomingMessage): Promise<T> {
+  let size = 0
+  const chunks: Buffer[] = []
+  for await (const c of req) {
+    size += (c as Buffer).length
+    if (size > 256 * 1024) throw new HttpError(413, 'Body too large')
+    chunks.push(c as Buffer)
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as T
+  } catch {
+    throw new HttpError(400, 'Invalid JSON')
+  }
+}
+
+// ---------- access (ADR-0004) ----------
+
+const ALLOWED_HOSTS = new Set([`${ENV.tailnetName}:${ENV.dashboardPort}`, ENV.tailnetName])
+if (ENV.dev) for (const h of ['127.0.0.1', 'localhost']) for (const p of ['', `:${ENV.port}`, ':5198']) ALLOWED_HOSTS.add(h + p)
+
+function authorise(req: http.IncomingMessage): void {
+  const host = req.headers.host ?? ''
+  if (!ALLOWED_HOSTS.has(host)) throw new HttpError(421, 'Wrong host')
+  if (!ENV.dev && req.headers['tailscale-user-login'] !== ENV.operatorLogin) throw new HttpError(403, 'Only the Operator can use the Dashboard')
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    const site = req.headers['sec-fetch-site']
+    if (site && site !== 'same-origin') throw new HttpError(403, 'Cross-site request refused')
+    const origin = req.headers.origin
+    if (origin && new URL(origin).host !== host) throw new HttpError(403, 'Cross-origin request refused')
+  }
+}
+
+// ---------- settings ----------
+
+function settingsPayload(): SettingsPayload {
+  const s = getSettings()
+  return {
+    settings: s,
+    rules: RULE_INFO,
+    discordGuilds: discordGuilds(),
+    discordChannels: discordChannels(s.discord.guildId),
+    access: {
+      address: `https://${ENV.tailnetName}:${ENV.dashboardPort}`,
+      login: ENV.operatorLogin,
+      botTokenSet: !!ENV.discordToken,
+      deadmanSet: !!ENV.deadmanUrl,
+      deadmanLastPing: kvGet<number>('deadman.lastPing'),
+    },
+  }
+}
+
+const isNum = (v: unknown, lo = -Infinity, hi = Infinity) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi
+
+function validateSettings(s: Settings): void {
+  const bad = (what: string) => {
+    throw new HttpError(400, `Invalid setting: ${what}`)
+  }
+  if (!s || typeof s !== 'object') bad('body')
+  for (const r of s.rules ?? []) {
+    if (!['Info', 'Warning', 'Critical'].includes(r.severity)) bad(`${r.id} severity`)
+    if (!['policy', 'always', 'never'].includes(r.mention)) bad(`${r.id} mention`)
+    if (r.threshold !== null && !isNum(r.threshold)) bad(`${r.id} threshold`)
+    if (!isNum(r.holdSeconds, 0, 86_400)) bad(`${r.id} hold`)
+  }
+  if (![0, 15, 30, 60].includes(s.reminderMinutes)) bad('reminder interval')
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.reports?.dailyTime ?? '')) bad('report time')
+  for (const v of Object.values(s.discord ?? {})) if (typeof v !== 'string' || (v && !/^\d{5,25}$/.test(v))) bad('Discord ID')
+  for (const e of s.approvedExposures ?? []) if (typeof e !== 'string' || !/^\d{1,5}\/[\w\-./]*$/.test(e)) bad(`approved exposure ${e}`)
+  const iv = s.intervals
+  if (iv) {
+    if (!isNum(iv.serviceSeconds, 15, 3600)) bad('service check interval')
+    if (!isNum(iv.synologySeconds, 15, 3600)) bad('Synology interval')
+    if (!isNum(iv.synologyTimeoutSeconds, 1, 30)) bad('Synology timeout')
+    if (!isNum(iv.aptHours, 1, 168) || !isNum(iv.otherUpdatesHours, 1, 168)) bad('update interval')
+    if (!isNum(iv.funnelMinutes, 1, 60)) bad('Funnel interval')
+  }
+  for (const v of Object.values(s.volumes ?? {})) {
+    if (![v.warnPct, v.critPct].every((x) => isNum(x, 0, 100)) || ![v.warnGb, v.critGb].every((x) => isNum(x, 0)) || !isNum(v.forecastDays, 1, 365)) bad('volume thresholds')
+  }
+}
+
+// ---------- live feed ----------
+
+function liveStream(req: http.IncomingMessage, res: http.ServerResponse): void {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no', ...SECURITY_HEADERS })
+  res.write(`event: init\ndata: ${JSON.stringify(ring)}\n\n`)
+  const off = onSample((s) => res.write(`data: ${JSON.stringify(s)}\n\n`))
+  const ping = setInterval(() => res.write(': ping\n\n'), 15_000)
+  req.on('close', () => {
+    off()
+    clearInterval(ping)
+  })
+}
+
+// ---------- routes ----------
+
+async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
+  const route = `${req.method} ${url.pathname}`
+  let m: RegExpMatchArray | null
+
+  if (route === 'GET /api/state') return send(res, 200, await snapshot())
+  if (route === 'GET /api/live') return liveStream(req, res)
+  if (route === 'GET /api/history') {
+    const range = url.searchParams.get('range') as HistoryRange
+    if (!(range in RANGE_SECONDS)) throw new HttpError(400, 'Unknown range')
+    return send(res, 200, history(range))
+  }
+  if (route === 'GET /api/settings') return send(res, 200, settingsPayload())
+  if (route === 'PUT /api/settings') {
+    const body = await readJson<Settings>(req)
+    validateSettings(body)
+    saveSettings(body)
+    log.info('Settings saved from the Dashboard')
+    return send(res, 200, settingsPayload())
+  }
+  if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/alerts\/(\d+)\/ack$/))) {
+    const a = acknowledge(Number(m[1]))
+    if (!a) throw new HttpError(404, 'No such Alert')
+    return send(res, 200, { ok: true })
+  }
+  if (route === 'POST /api/snoozes') {
+    const b = await readJson<{ rule: string; hours: number }>(req)
+    if (!isNum(b.hours, 0.25, 24 * 30)) throw new HttpError(400, 'Invalid duration')
+    try {
+      snooze(b.rule, Date.now() + b.hours * 3_600_000)
+    } catch (e) {
+      throw new HttpError(400, errMsg(e))
+    }
+    return send(res, 200, { ok: true })
+  }
+  if (req.method === 'DELETE' && (m = url.pathname.match(/^\/api\/snoozes\/([\w-]+)$/))) {
+    unsnooze(m[1])
+    return send(res, 200, { ok: true })
+  }
+  if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/reports\/(daily|weekly)$/))) {
+    const kind = m[1] as ReportKind
+    const sent = await sendReport(kind).catch(() => false)
+    return send(res, 200, { sent, report: buildReport(kind) })
+  }
+  if (route === 'POST /api/updates/check') {
+    void checkDueSources(true)
+    return send(res, 202, { ok: true })
+  }
+  throw new HttpError(404, 'Not found')
+}
+
+function serveStatic(res: http.ServerResponse, pathname: string): void {
+  const root = path.resolve(ENV.webDist)
+  let file = path.resolve(root, `.${decodeURIComponent(pathname)}`)
+  if (!file.startsWith(root + path.sep) && file !== root) throw new HttpError(400, 'Bad path')
+  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(root, 'index.html')
+  if (!fs.existsSync(file)) throw new HttpError(503, 'The Dashboard has not been built. Run `npm run build` in web/.')
+  const immutable = pathname.startsWith('/assets/')
+  res.writeHead(200, {
+    'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream',
+    'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+    ...SECURITY_HEADERS,
+  })
+  fs.createReadStream(file).pipe(res)
+}
+
+export function startHttp(): http.Server {
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x')
+    try {
+      if (exposureState().selfExposed) throw new HttpError(503, 'The Dashboard is published to the internet by Tailscale Funnel, so Sentinel refuses to serve it.')
+      authorise(req)
+      if (url.pathname.startsWith('/api/')) await api(req, res, url)
+      else if (req.method === 'GET' || req.method === 'HEAD') serveStatic(res, url.pathname)
+      else throw new HttpError(405, 'Method not allowed')
+    } catch (e) {
+      const status = e instanceof HttpError ? e.status : 500
+      if (status === 500) log.error(`${req.method} ${url.pathname}:`, e)
+      if (!res.headersSent) send(res, status, { error: e instanceof HttpError ? e.message : 'Internal error' })
+      else res.end()
+    }
+  })
+  server.listen(ENV.port, '127.0.0.1', () => log.info(`Dashboard API on http://127.0.0.1:${ENV.port}${ENV.dev ? ' (dev: no login required)' : ''}`))
+  return server
+}

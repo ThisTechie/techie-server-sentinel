@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict'
+import os from 'node:os'
+import path from 'node:path'
+import { test } from 'node:test'
+
+process.env.SENTINEL_DB = path.join(os.tmpdir(), `sentinel-test-${process.pid}.sqlite3`)
+const { parseAptSimulation, newerVersion } = await import('./updates.ts')
+const { parseServeStatus } = await import('./exposure.ts')
+const { fillForecast } = await import('./storage.ts')
+const { history } = await import('./history.ts')
+const { db } = await import('./db.ts')
+
+test('apt simulation: versions and Security Updates', () => {
+  const out = [
+    'Inst libbluetooth3 [5.85-4ubuntu0.4] (5.85-4ubuntu0.5 Ubuntu:26.04/resolute-updates [amd64])',
+    'Inst openssl [3.4.1-1ubuntu1] (3.4.1-1ubuntu1.2 Ubuntu:26.04/resolute-updates, Ubuntu:26.04/resolute-security [amd64])',
+    'Inst newpkg (1.0 Ubuntu:26.04/resolute [amd64])',
+    'Conf libbluetooth3 (5.85-4ubuntu0.5 Ubuntu:26.04/resolute-updates [amd64])',
+  ].join('\n')
+  assert.deepEqual(parseAptSimulation(out), [
+    { source: 'apt', name: 'libbluetooth3', from: '5.85-4ubuntu0.4', to: '5.85-4ubuntu0.5', security: false },
+    { source: 'apt', name: 'openssl', from: '3.4.1-1ubuntu1', to: '3.4.1-1ubuntu1.2', security: true },
+    { source: 'apt', name: 'newpkg', from: '(new)', to: '1.0', security: false },
+  ])
+})
+
+test('version comparison ignores nightly suffixes', () => {
+  assert.equal(newerVersion('1.104.7', '1.106.4'), true)
+  assert.equal(newerVersion('v2.13.0-12-nightly', 'v2.13.0'), false)
+  assert.equal(newerVersion('2.13.0', 'v2.12.9'), false)
+  assert.equal(newerVersion('1.2', '1.2.1'), true)
+})
+
+test('Funnel: approved, unapproved and the Dashboard itself', () => {
+  const st = {
+    TCP: { '443': { HTTPS: true }, '8443': { HTTPS: true }, '8445': { HTTPS: true } },
+    Web: {
+      'host:443': { Handlers: { '/jellyfin': { Proxy: 'http://127.0.0.1:8096' }, '/x': { Proxy: 'http://127.0.0.1:9000' } } },
+      'host:8443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:5055' } } },
+      'host:8445': { Handlers: { '/': { Proxy: 'http://127.0.0.1:5199' } } },
+    },
+    AllowFunnel: { 'host:443': true, 'host:8443': true, 'host:8445': false },
+  }
+  const r = parseServeStatus(st, ['443/jellyfin', '8443/'], 8445)
+  assert.equal(r.selfExposed, false)
+  assert.deepEqual(r.exposures, [
+    { address: '443/jellyfin', serves: 'Jellyfin', approved: true },
+    { address: '443/x', serves: 'http://127.0.0.1:9000', approved: false },
+    { address: '8443/', serves: 'Seerr', approved: true },
+  ])
+  st.AllowFunnel['host:8445'] = true
+  const r2 = parseServeStatus(st, ['443/jellyfin', '8443/', '8445/'], 8445)
+  assert.equal(r2.selfExposed, true)
+  assert.equal(r2.exposures.find((e) => e.address === '8445/')?.approved, false)
+})
+
+test('Fill Forecast needs a day of data and a falling trend', () => {
+  const h = 3_600_000
+  const falling = Array.from({ length: 30 }, (_, i) => ({ ts: i * h, free: 100e9 - i * 1e9 }))
+  const days = fillForecast(falling)!
+  assert.ok(Math.abs(days - 71 / 24) < 0.01, `got ${days}`)
+  assert.equal(fillForecast(falling.slice(0, 10)), null)
+  assert.equal(fillForecast(falling.map((s) => ({ ...s, free: 100e9 }))), null)
+})
+
+test('history averages minutes into buckets and leaves gaps null', () => {
+  const now = 1_800_000_000
+  const insert = db.prepare('INSERT OR REPLACE INTO metric_minutes (ts, json) VALUES (?, ?)')
+  insert.run(now - 120, JSON.stringify({ cpu: 10, 'threads.0': 5 }))
+  insert.run(now - 60, JSON.stringify({ cpu: 30, 'threads.0': 7 }))
+  const h = history('1h', now)
+  assert.equal(h.t.length, 60)
+  const vals = h.series.cpu.filter((v) => v !== null)
+  assert.deepEqual(vals, [10, 30])
+  assert.equal(h.series.cpu[0], null)
+})
+
+test('update commands are built only from safe names', async () => {
+  const { howToFor, howToAll } = await import('./howto.ts')
+  const apt = howToFor({ source: 'apt', name: 'libbluetooth3', from: '1', to: '2', security: true })
+  assert.deepEqual(apt.commands, ['sudo apt update', 'sudo apt install --only-upgrade libbluetooth3'])
+  assert.ok(apt.notes.some((n) => n.includes('unattended-upgrades')))
+  assert.equal(howToFor({ source: 'apt', name: 'x; rm -rf /', from: '1', to: '2' }).commands.length, 0)
+  assert.equal(howToFor({ source: 'snap', name: '$(id)', from: '1', to: '2' }).commands.length, 0)
+  assert.equal(howToFor({ source: 'firmware', name: 'UEFI dbx', from: '1', to: '2', deviceId: 'abc && reboot' }).commands.length, 0)
+  assert.deepEqual(howToFor({ source: 'firmware', name: 'UEFI dbx', from: '1', to: '2', deviceId: '362301da643102b9f38477387e2193e57abaa590' }).commands.at(-1), 'sudo fwupdmgr update 362301da643102b9f38477387e2193e57abaa590')
+
+  const gluetun = { source: 'container', name: 'gluetun', from: 'latest', to: 'x', compose: { dir: '/opt/servarr', service: 'gluetun', dependents: ['qbittorrent'] } }
+  const sonarr = { source: 'container', name: 'sonarr', from: 'latest', to: 'x', compose: { dir: '/opt/servarr', service: 'sonarr', dependents: [] } }
+  const amp = { source: 'container', name: 'AMP_AIVServer01', from: 'latest', to: 'x' }
+  assert.deepEqual(howToFor(gluetun).commands, ['cd /opt/servarr && docker compose pull gluetun && docker compose up -d gluetun qbittorrent'])
+  assert.equal(howToFor(amp).commands.length, 0)
+  const all = howToAll('container', [gluetun, sonarr, amp])!
+  assert.deepEqual(all.commands, ['cd /opt/servarr && docker compose pull gluetun sonarr && docker compose up -d gluetun qbittorrent sonarr'])
+  assert.ok(all.notes.some((n) => n.startsWith('AMP_AIVServer01')))
+  assert.equal(howToFor({ ...sonarr, compose: { dir: '/opt/my dir', service: 'sonarr', dependents: [] } }).commands.length, 0)
+
+  assert.deepEqual(howToFor({ source: 'tailscale', name: 'tailscale', from: '1', to: '2', installedBy: 'apt' }).commands.at(-1), 'sudo apt install --only-upgrade tailscale')
+  assert.equal(howToAll('apt', [{ source: 'apt', name: 'a', from: '1', to: '2' }]), null)
+})

@@ -1,0 +1,22 @@
+{
+  "name": "techie-server-sentinel",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node --disable-warning=ExperimentalWarning dist/main.js",
+    "dev": "tsc && SENTINEL_DEV=1 node --disable-warning=ExperimentalWarning --env-file-if-exists=../.env dist/main.js",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc && node --disable-warning=ExperimentalWarning --test 'dist/**/*.test.js'"
+  },
+  "dependencies": {
+    "discord.js": "^14.28.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}

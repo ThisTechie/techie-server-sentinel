@@ -1,0 +1,38 @@
+import { alertsView, snoozesView } from './alerts.ts'
+import { getSettings } from './db.ts'
+import { discordStatus } from './discord.ts'
+import { exposureState } from './exposure.ts'
+import { containersView, hostInfo, sensorsView } from './hostinfo.ts'
+import { netdataOk } from './live.ts'
+import { servicesView } from './services.ts'
+import { smartView, volumesView } from './storage.ts'
+import type { ServiceGroup, Snapshot } from './types.ts'
+import { rebootRequiredSince, updatesView } from './updates.ts'
+
+export function groupsView(): ServiceGroup[] {
+  const s = getSettings()
+  return s.groups.map((g) => ({ id: g.id, name: g.name, members: Object.entries(s.services).filter(([, v]) => v.group === g.id).map(([id]) => id) }))
+}
+
+export async function snapshot(): Promise<Snapshot> {
+  const u = updatesView()
+  const { criticalWarnings: _, ...smart } = smartView()
+  return {
+    generatedAt: Date.now(),
+    services: servicesView(),
+    groups: groupsView(),
+    alerts: alertsView(),
+    snoozes: snoozesView(),
+    volumes: volumesView(),
+    updates: u.updates,
+    updateSources: u.sources,
+    rebootRequiredSince: rebootRequiredSince(),
+    host: hostInfo(),
+    containers: await containersView(),
+    smart,
+    exposures: exposureState().exposures,
+    sensors: sensorsView(),
+    netdataOk: netdataOk(),
+    discord: discordStatus(),
+  }
+}

@@ -1,0 +1,429 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { ago, api, useSnapshot, type RuleSetting, type Settings as SettingsT, type SettingsPayload, type Severity } from '../api'
+import { Loading } from './Overview'
+
+const SECTIONS = ['Alert rules', 'Notifications', 'Reports', 'Watched services', 'Storage', 'Public exposure', 'Sensors', 'Check intervals', 'Access and secrets'] as const
+type Section = (typeof SECTIONS)[number]
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
+const REPORT_SECTIONS = [
+  ['uptime', 'Service uptime'],
+  ['alerts', 'Alerts'],
+  ['peaks', 'Resource peaks'],
+  ['storage', 'Storage and Fill Forecasts'],
+  ['updates', 'Pending Updates'],
+] as const
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <span>{children}</span>
+      {hint && <span className="hint">{hint}</span>}
+    </label>
+  )
+}
+
+function Num({ value, onChange, step = 1, min = 0, label }: { value: number; onChange: (v: number) => void; step?: number; min?: number; label?: string }) {
+  return <input type="number" value={value} step={step} min={min} aria-label={label} onChange={(e) => onChange(e.target.value === '' ? 0 : Number(e.target.value))} />
+}
+
+function holdLabel(s: number): string {
+  if (!s) return 'none'
+  return s % 60 ? `${s} s` : `${s / 60} min`
+}
+
+export default function Settings() {
+  const { snap } = useSnapshot()
+  const [section, setSection] = useState<Section>('Alert rules')
+  const [payload, setPayload] = useState<SettingsPayload | null>(null)
+  const [draft, setDraft] = useState<SettingsT | null>(null)
+  const [status, setStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  const load = () =>
+    api
+      .settings()
+      .then((p) => {
+        setPayload(p)
+        setDraft(structuredClone(p.settings))
+      })
+      .catch((e: Error) => setStatus({ kind: 'err', text: e.message }))
+  useEffect(() => void load(), [])
+
+  if (!snap || !payload || !draft) return status ? <p role="alert">{status.text}</p> : <Loading />
+
+  const dirty = JSON.stringify(draft) !== JSON.stringify(payload.settings)
+  const set = (f: (d: SettingsT) => void) => {
+    setDraft((d) => {
+      const n = structuredClone(d!)
+      f(n)
+      return n
+    })
+    setStatus(null)
+  }
+  const setRule = (i: number, patch: Partial<RuleSetting>) => set((d) => Object.assign(d.rules[i], patch))
+  const ruleInfo = (id: string) => payload.rules.find((r) => r.id === id)
+  const save = async () => {
+    setSaving(true)
+    try {
+      const p = await api.saveSettings(draft)
+      setPayload(p)
+      setDraft(structuredClone(p.settings))
+      setStatus({ kind: 'ok', text: 'Saved.' })
+    } catch (e) {
+      setStatus({ kind: 'err', text: (e as Error).message })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const saveBar = (extra?: ReactNode) => (
+    <div className="save-bar">
+      {status && (
+        <span role="status" style={{ alignSelf: 'center', color: status.kind === 'err' ? 'var(--down)' : undefined }} className={status.kind === 'ok' ? 'muted' : undefined}>
+          {status.text}
+        </span>
+      )}
+      {dirty && !status && <span className="muted" style={{ alignSelf: 'center' }}>Unsaved changes</span>}
+      {extra}
+      {dirty && <button className="btn" onClick={() => setDraft(structuredClone(payload.settings))}>Discard</button>}
+      <button className="btn primary" onClick={save} disabled={!dirty || saving}>{saving ? 'Saving…' : 'Save changes'}</button>
+    </div>
+  )
+
+  const channels = payload.discordChannels
+  const channelSelect = (label: string, key: 'alertsChannelId' | 'reportsChannelId' | 'statusChannelId', hint?: string) => (
+    <Field label={label} hint={hint}>
+      <select value={draft.discord[key]} onChange={(e) => set((d) => void (d.discord[key] = e.target.value))} disabled={!channels.length}>
+        <option value="">{channels.length ? 'Not set' : 'Connect the bot and pick a Guild first'}</option>
+        {channels.map((c) => <option key={c.id} value={c.id}>#{c.name}</option>)}
+        {draft.discord[key] && !channels.some((c) => c.id === draft.discord[key]) && <option value={draft.discord[key]}>{draft.discord[key]}</option>}
+      </select>
+    </Field>
+  )
+
+  const exposureKeys = [...new Set([...snap.exposures.map((e) => e.address), ...draft.approvedExposures])]
+  const dashKey = (k: string) => k.split('/')[0] === payload.access.address.split(':').pop()
+
+  return (
+    <div>
+      <h1 className="page">Settings</h1>
+      <div className="settings">
+        <nav aria-label="Settings sections">
+          {SECTIONS.map((s) => (
+            <button key={s} aria-current={section === s} onClick={() => setSection(s)}>{s}</button>
+          ))}
+        </nav>
+
+        <div className="panel" style={{ minWidth: 0 }}>
+          {section === 'Alert rules' && (
+            <>
+              <h2>Alert rules <span className="aside">An Alert fires when the condition holds for the whole hold time.</span></h2>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>On</th><th>Rule</th><th>Threshold</th><th>Severity</th><th>Hold</th><th>Mention</th></tr>
+                  </thead>
+                  <tbody>
+                    {draft.rules.map((r, i) => {
+                      const info = ruleInfo(r.id)
+                      const name = info?.name ?? r.id
+                      return (
+                        <tr key={r.id} style={r.enabled ? undefined : { opacity: 0.5 }}>
+                          <td><input type="checkbox" aria-label={`Enable ${name}`} checked={r.enabled} onChange={(e) => setRule(i, { enabled: e.target.checked })} /></td>
+                          <td>
+                            <strong>{name}</strong>
+                            <div className="muted" style={{ fontSize: '0.85rem' }}>{info?.condition.replace('{t}', String(r.threshold ?? ''))}</div>
+                          </td>
+                          <td>
+                            {r.threshold === null ? <span className="muted">–</span> : (
+                              <span style={{ whiteSpace: 'nowrap' }}>
+                                <Num value={r.threshold} onChange={(v) => setRule(i, { threshold: v })} label={`Threshold for ${name}`} /> {info?.unit}
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            <select aria-label={`Severity for ${name}`} value={r.severity} onChange={(e) => setRule(i, { severity: e.target.value as Severity })}>
+                              <option>Info</option><option>Warning</option><option>Critical</option>
+                            </select>
+                          </td>
+                          <td style={{ whiteSpace: 'nowrap' }}>
+                            <Num value={r.holdSeconds} step={10} onChange={(v) => setRule(i, { holdSeconds: v })} label={`Hold seconds for ${name}`} /> s
+                            <div className="faint" style={{ fontSize: '0.8rem' }}>{holdLabel(r.holdSeconds)}</div>
+                          </td>
+                          <td>
+                            <select aria-label={`Mention for ${name}`} value={r.mention} onChange={(e) => setRule(i, { mention: e.target.value as RuleSetting['mention'] })}>
+                              <option value="policy">Follow policy ({draft.mentionPolicy[r.severity] ? 'yes' : 'no'})</option>
+                              <option value="always">Always mention</option>
+                              <option value="never">Never mention</option>
+                            </select>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {saveBar()}
+            </>
+          )}
+
+          {section === 'Notifications' && (
+            <>
+              <h2>Notifications</h2>
+              <h3 className="section-title" style={{ fontSize: '1rem' }}>Mention Policy</h3>
+              <p className="muted" style={{ marginTop: 0 }}>Which Severities @mention you in Discord. Each Alert Rule can override this.</p>
+              {(['Critical', 'Warning', 'Info'] as Severity[]).map((s) => (
+                <Field key={s} label={s}>
+                  <span className="toggle">
+                    <input type="checkbox" checked={draft.mentionPolicy[s]} onChange={(e) => set((d) => void (d.mentionPolicy[s] = e.target.checked))} />
+                    Mention me
+                  </span>
+                </Field>
+              ))}
+              <Field label="Critical reminders" hint="Until you Acknowledge the Alert.">
+                <select value={draft.reminderMinutes} onChange={(e) => set((d) => void (d.reminderMinutes = Number(e.target.value)))}>
+                  <option value={15}>Every 15 min</option><option value={30}>Every 30 min</option><option value={60}>Every hour</option><option value={0}>Off</option>
+                </select>
+              </Field>
+              <Field label="Send Resolved messages">
+                <span className="toggle"><input type="checkbox" checked={draft.resolvedMessages} onChange={(e) => set((d) => void (d.resolvedMessages = e.target.checked))} /> Yes</span>
+              </Field>
+              <h3 className="section-title" style={{ fontSize: '1rem', marginTop: 16 }}>Discord</h3>
+              {!payload.access.botTokenSet && (
+                <p className="muted">The bot is off: DISCORD_TOKEN is not set in .env on the Host.</p>
+              )}
+              {payload.access.botTokenSet && !snap.discord.connected && <p style={{ color: 'var(--degraded)' }}>The bot is not connected to Discord.</p>}
+              <Field label="Guild">
+                <select value={draft.discord.guildId} onChange={(e) => set((d) => void (d.discord.guildId = e.target.value))} disabled={!payload.discordGuilds.length}>
+                  <option value="">{payload.discordGuilds.length ? 'Pick a Guild' : 'Invite the bot to a Guild first'}</option>
+                  {payload.discordGuilds.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                </select>
+              </Field>
+              {draft.discord.guildId !== payload.settings.discord.guildId && <p className="muted">Save to load this Guild's channels.</p>}
+              {channelSelect('Alerts channel', 'alertsChannelId')}
+              {channelSelect('Reports channel', 'reportsChannelId')}
+              {channelSelect('Status Board channel', 'statusChannelId', 'Sentinel keeps one message here and edits it every minute.')}
+              <Field label="Operator Discord user ID" hint="Commands and buttons from anyone else are ignored. In Discord: Settings, Advanced, Developer Mode, then right-click yourself and Copy User ID.">
+                <input type="text" value={draft.discord.operatorUserId} inputMode="numeric" onChange={(e) => set((d) => void (d.discord.operatorUserId = e.target.value.trim()))} />
+              </Field>
+              {saveBar()}
+            </>
+          )}
+
+          {section === 'Reports' && (
+            <>
+              <h2>Reports</h2>
+              <Field label="Daily Report">
+                <span className="toggle">
+                  <input type="checkbox" checked={draft.reports.daily} onChange={(e) => set((d) => void (d.reports.daily = e.target.checked))} /> At{' '}
+                  <input type="time" value={draft.reports.dailyTime} aria-label="Report time" onChange={(e) => set((d) => void (d.reports.dailyTime = e.target.value))} />
+                </span>
+              </Field>
+              <Field label="Weekly Report" hint="Sent at the same time as the daily Report.">
+                <span className="toggle">
+                  <input type="checkbox" checked={draft.reports.weekly} onChange={(e) => set((d) => void (d.reports.weekly = e.target.checked))} /> On{' '}
+                  <select value={draft.reports.weeklyDay} aria-label="Weekly Report day" onChange={(e) => set((d) => void (d.reports.weeklyDay = e.target.value as SettingsT['reports']['weeklyDay']))}>
+                    {DAYS.map((x) => <option key={x}>{x}</option>)}
+                  </select>
+                </span>
+              </Field>
+              <Field label="Include" hint="Sections in each Report.">
+                <span style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+                  {REPORT_SECTIONS.map(([k, label]) => (
+                    <span className="toggle" key={k}>
+                      <input type="checkbox" checked={draft.reports.sections[k]} onChange={(e) => set((d) => void (d.reports.sections[k] = e.target.checked))} /> {label}
+                    </span>
+                  ))}
+                </span>
+              </Field>
+              {saveBar(
+                <button
+                  className="btn"
+                  onClick={() =>
+                    api
+                      .reportNow('daily')
+                      .then((r) => setStatus(r.sent ? { kind: 'ok', text: 'Daily Report posted to Discord.' } : { kind: 'err', text: 'Discord is not set up, so nothing was posted.' }))
+                      .catch((e: Error) => setStatus({ kind: 'err', text: e.message }))
+                  }
+                >
+                  Send a Report now
+                </button>,
+              )}
+            </>
+          )}
+
+          {section === 'Watched services' && (
+            <>
+              <h2>Watched services <span className="aside">Grouped as shown on Overview</span></h2>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Service</th><th>Group</th><th>Kind</th><th>Critical Service</th><th>Alerts</th></tr></thead>
+                  <tbody>
+                    {snap.services.map((s) => {
+                      const cfg = draft.services[s.id] ?? { group: 'host', critical: false, alerts: 'all' as const }
+                      const patch = (p: Partial<typeof cfg>) => set((d) => void (d.services[s.id] = { ...cfg, ...p }))
+                      return (
+                        <tr key={s.id}>
+                          <td>{s.name}</td>
+                          <td>
+                            <select value={cfg.group} aria-label={`Group for ${s.name}`} onChange={(e) => patch({ group: e.target.value })}>
+                              {draft.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                            </select>
+                          </td>
+                          <td className="muted">{s.kind}</td>
+                          <td><input type="checkbox" checked={cfg.critical} aria-label={`${s.name} is critical`} onChange={(e) => patch({ critical: e.target.checked })} /></td>
+                          <td>
+                            <select value={cfg.alerts} aria-label={`Alerts for ${s.name}`} onChange={(e) => patch({ alerts: e.target.value as typeof cfg.alerts })}>
+                              <option value="all">Down and Degraded</option>
+                              <option value="down">Down only</option>
+                              <option value="none">None</option>
+                            </select>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <h3 className="section-title" style={{ fontSize: '1rem', marginTop: 16 }}>Group names</h3>
+              {draft.groups.map((g, i) => (
+                <Field key={g.id} label={g.id}>
+                  <input type="text" value={g.name} onChange={(e) => set((d) => void (d.groups[i].name = e.target.value))} />
+                </Field>
+              ))}
+              {saveBar()}
+            </>
+          )}
+
+          {section === 'Storage' && (
+            <>
+              <h2>Storage <span className="aside">Whichever threshold trips first</span></h2>
+              {snap.volumes.map((v) => {
+                const cfg = draft.volumes[v.mount]
+                if (!cfg) return null
+                const patch = (p: Partial<typeof cfg>) => set((d) => void (d.volumes[v.mount] = { ...cfg, ...p }))
+                return (
+                  <fieldset key={v.mount} style={{ border: '1px solid var(--enamel)', borderRadius: 6, marginBottom: 12 }}>
+                    <legend style={{ padding: '0 6px', fontWeight: 600 }}>{v.mount} <span className="muted">({v.device})</span></legend>
+                    <Field label="Warning when free is below">
+                      <span><Num value={cfg.warnPct} onChange={(x) => patch({ warnPct: x })} /> % or <Num value={cfg.warnGb} step={0.05} onChange={(x) => patch({ warnGb: x })} /> GB</span>
+                    </Field>
+                    <Field label="Critical when free is below">
+                      <span><Num value={cfg.critPct} onChange={(x) => patch({ critPct: x })} /> % or <Num value={cfg.critGb} step={0.05} onChange={(x) => patch({ critGb: x })} /> GB</span>
+                    </Field>
+                    <Field label="Fill Forecast alert">
+                      <span className="toggle">
+                        <input type="checkbox" checked={cfg.forecast} onChange={(e) => patch({ forecast: e.target.checked })} /> Warn when full within{' '}
+                        <Num value={cfg.forecastDays} min={1} onChange={(x) => patch({ forecastDays: x })} /> days
+                      </span>
+                    </Field>
+                  </fieldset>
+                )
+              })}
+              <p className="muted">The Synology share is a Network Mount. Only its connection is watched, not its free space.</p>
+              {saveBar()}
+            </>
+          )}
+
+          {section === 'Public exposure' && (
+            <>
+              <h2>Public exposure <span className="aside">Published to the internet by Tailscale Funnel</span></h2>
+              {exposureKeys.length === 0 ? (
+                <p className="muted">Funnel publishes nothing.</p>
+              ) : (
+                <table>
+                  <thead><tr><th>Port and path</th><th>Serves</th><th>Published now</th><th>Approved</th></tr></thead>
+                  <tbody>
+                    {exposureKeys.map((k) => {
+                      const live = snap.exposures.find((e) => e.address === k)
+                      return (
+                        <tr key={k}>
+                          <td>:{k}</td>
+                          <td>{live?.serves ?? <span className="muted">–</span>}</td>
+                          <td>{live ? 'Yes' : <span className="muted">No</span>}</td>
+                          <td>
+                            <input
+                              type="checkbox"
+                              aria-label={`Approve ${k}`}
+                              disabled={dashKey(k)}
+                              checked={draft.approvedExposures.includes(k)}
+                              onChange={(e) =>
+                                set((d) => void (d.approvedExposures = e.target.checked ? [...d.approvedExposures, k] : d.approvedExposures.filter((x) => x !== k)))
+                              }
+                            />
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              )}
+              <p className="muted">Anything published that is not approved raises a Critical Alert. Sentinel's own Dashboard can never be approved.</p>
+              {saveBar()}
+            </>
+          )}
+
+          {section === 'Sensors' && (
+            <>
+              <h2>Sensors</h2>
+              <table>
+                <thead><tr><th>Source</th><th>Now</th><th>Shown as</th><th>Visible</th></tr></thead>
+                <tbody>
+                  {snap.sensors.map((s) => {
+                    const cfg = draft.sensors[s.id] ?? { label: s.label, visible: s.visible }
+                    return (
+                      <tr key={s.id}>
+                        <td className="muted">{s.source} · {s.id}</td>
+                        <td>{s.value === null ? <span className="muted">no reading</span> : `${Math.round(s.value)} °C`}</td>
+                        <td><input type="text" value={cfg.label} aria-label={`Name for ${s.id}`} onChange={(e) => set((d) => void (d.sensors[s.id] = { ...cfg, label: e.target.value }))} /></td>
+                        <td><input type="checkbox" checked={cfg.visible} aria-label={`Show ${s.id}`} onChange={(e) => set((d) => void (d.sensors[s.id] = { ...cfg, visible: e.target.checked }))} /></td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+              <p className="muted">Video sensors always read 0 °C on this Host. Identifying the Other sensors is planned; see docs/future/sensor-labelling.md.</p>
+              {saveBar()}
+            </>
+          )}
+
+          {section === 'Check intervals' && (
+            <>
+              <h2>Check intervals</h2>
+              {(
+                [
+                  ['Service Checks', 'serviceSeconds', 'seconds'],
+                  ['Synology connection', 'synologySeconds', 'seconds'],
+                  ['Synology timeout', 'synologyTimeoutSeconds', 'seconds'],
+                  ['apt and security updates', 'aptHours', 'hours'],
+                  ['Firmware, snap, images, Tailscale, Netdata', 'otherUpdatesHours', 'hours'],
+                  ['Funnel exposure', 'funnelMinutes', 'minutes'],
+                  ['Drive health', 'smartHours', 'hours'],
+                ] as const
+              ).map(([label, k, unit]) => (
+                <Field key={k} label={label}>
+                  <span><Num value={draft.intervals[k]} min={1} onChange={(x) => set((d) => void (d.intervals[k] = x))} /> {unit}</span>
+                </Field>
+              ))}
+              {saveBar()}
+            </>
+          )}
+
+          {section === 'Access and secrets' && (
+            <>
+              <h2>Access and secrets</h2>
+              <dl className="kv">
+                <dt>Dashboard address</dt><dd>{payload.access.address} (tailnet only)</dd>
+                <dt>Allowed Tailscale login</dt><dd>{payload.access.login}</dd>
+                <dt>Discord bot token</dt><dd>{payload.access.botTokenSet ? 'Set in .env' : 'Not set'}</dd>
+                <dt>Dead-man's switch</dt><dd>{payload.access.deadmanSet ? `Set in .env, last ping ${ago(payload.access.deadmanLastPing)}` : 'Not set'}</dd>
+              </dl>
+              <p className="muted">Secrets can only be changed in the .env file on the Host. They are never shown or editable here.</p>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
