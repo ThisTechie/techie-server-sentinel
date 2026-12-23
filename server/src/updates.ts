@@ -166,6 +166,8 @@ async function checkContainers(): Promise<PendingUpdate[]> {
       const ref = ins.Config.Image
       if (ref.includes('@sha256:')) continue
       const img = await inspectImage(ins.Image)
+      // Compose labels the images it builds; those exist only on this Host, not in a registry.
+      if (img.Config?.Labels?.['com.docker.compose.project']) continue
       const { registry, repo, tag } = parseRef(ref)
       const key = `${registry}/${repo}:${tag}`
       let newer = seen.get(key)

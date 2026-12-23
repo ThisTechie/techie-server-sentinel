@@ -185,6 +185,12 @@ const container = (id: string, name = id, extra?: Parameters<typeof containerChe
   check: () => containerCheck(id, extra),
 })
 
+/** Techie Downloader lists its own problems in plain words on `/healthz`. */
+export function downloaderOutcome(h: { status: string; problems: string[]; yt_dlp: string | null }): CheckOutcome {
+  if (h.status !== 'ok') return { status: 'degraded', detail: h.problems.join('. ') || `Reports ${h.status}` }
+  return { status: 'up', detail: `Healthy, yt-dlp ${h.yt_dlp ?? 'version not checked yet'}` }
+}
+
 export const SERVICES: ServiceDef[] = [
   {
     id: 'tailscale',
@@ -248,6 +254,19 @@ export const SERVICES: ServiceDef[] = [
       const h = await httpTiming('http://127.0.0.1:8096/health', (r, b) => r.ok && b.trim() === 'Healthy')
       return h.ok ? { status: 'up', detail: `Unit active, :8096 answered in ${h.ms} ms` } : { status: 'degraded', detail: `Unit active, but /health failed (${h.detail})` }
     },
+  },
+  {
+    id: 'downloader',
+    name: 'Techie Downloader',
+    kind: 'container',
+    check: () =>
+      containerCheck('techie-downloader', async () => {
+        try {
+          return downloaderOutcome(await fetchJson(ENV.downloaderHealthz, {}, 4000))
+        } catch (e) {
+          return { status: 'down', detail: `Container running, but /healthz did not answer (${errMsg(e)})` }
+        }
+      }),
   },
   {
     id: 'amp',

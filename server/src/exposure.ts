@@ -13,6 +13,7 @@ const KNOWN_TARGETS: Record<string, string> = {
   '8096': 'Jellyfin',
   '5055': 'Seerr',
   '8787': 'ThisTechie AI dashboard',
+  '8090': 'Techie Downloader',
   [String(ENV.port)]: 'Sentinel',
 }
 

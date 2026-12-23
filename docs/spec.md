@@ -83,6 +83,7 @@ A Service Group shows the worst Status of its members, ranked Down, then Degrade
 | Media stack | prowlarr, flaresolverr, sonarr, radarr, bazarr, seerr, deunhealth | Container running and healthy (if a healthcheck is defined). Degraded if it restarted 3 or more times in 1 h. |
 | Media servers | Plex | systemd unit active, and an HTTP request to :32400 succeeds |
 | Media servers | Jellyfin | systemd unit active, and an HTTP request to :8096 succeeds |
+| Media servers | Techie Downloader | Container running and healthy, and `GET 127.0.0.1:8447/healthz` succeeds. Degraded if it reports a problem: the Premium sign-in needs renewing, a yt-dlp update failed, or storage is full. |
 | Game | AMP | Container up, and its panel answers HTTP |
 | Game | playit | systemd unit active |
 | Host services | Samba | `smbd` and `nmbd` active |
@@ -130,7 +131,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 
 ## 7. Public Exposure
 
-- Every 5 minutes, Sentinel reads `tailscale funnel status`. Any Public Exposure that isn't on the Approved Exposure list raises a Critical Alert. The list starts with Jellyfin (`:443/jellyfin`) and Seerr (`:8443`).
+- Every 5 minutes, Sentinel reads `tailscale funnel status`. Any Public Exposure that isn't on the Approved Exposure list raises a Critical Alert. The list starts with Jellyfin (`:443/jellyfin`), Techie Downloader (`:443/downloader`) and Seerr (`:8443`).
 - **Self-protection** (ADR-0004): if the Dashboard's port (:8445) is ever funnelled, Sentinel stops serving the Dashboard and raises a Critical Alert. Port :8445 can never be approved.
 
 ## 8. Alerting
@@ -264,6 +265,7 @@ All intervals are configurable in Settings.
 ## 13. Dependencies on other work
 
 - **ThisTechie AI `/healthz`** (ADR-0005): a loopback-only JSON endpoint on that bot's existing dashboard server (`127.0.0.1:8787`), returning at least whether the bot is running and any open Outage. This is a change in `~/projects/thistechie-ai`.
+- **Techie Downloader `/healthz`**: a loopback-only JSON endpoint (`127.0.0.1:8447`) returning `status`, `problems` and `yt_dlp`. It lives in `~/projects/techie-downloader`.
 - **Host setup** (no sudo): the systemd user unit in `deploy/`, and `tailscale serve --https=8445` pointing at `127.0.0.1:5199`. See the README.
 
 ## 14. Open questions

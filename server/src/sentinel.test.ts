@@ -6,6 +6,7 @@ import { test } from 'node:test'
 process.env.SENTINEL_DB = path.join(os.tmpdir(), `sentinel-test-${process.pid}.sqlite3`)
 const { parseAptSimulation, newerVersion } = await import('./updates.ts')
 const { parseServeStatus } = await import('./exposure.ts')
+const { downloaderOutcome } = await import('./services.ts')
 const { fillForecast } = await import('./storage.ts')
 const { history } = await import('./history.ts')
 const { db } = await import('./db.ts')
@@ -52,6 +53,14 @@ test('Funnel: approved, unapproved and the Dashboard itself', () => {
   const r2 = parseServeStatus(st, ['443/jellyfin', '8443/', '8445/'], 8445)
   assert.equal(r2.selfExposed, true)
   assert.equal(r2.exposures.find((e) => e.address === '8445/')?.approved, false)
+})
+
+test('Techie Downloader: its own problems mean Degraded, with the reason', () => {
+  assert.deepEqual(downloaderOutcome({ status: 'ok', problems: [], yt_dlp: '2026.12.12' }), { status: 'up', detail: 'Healthy, yt-dlp 2026.12.12' })
+  assert.deepEqual(downloaderOutcome({ status: 'degraded', problems: ['Premium sign-in needs renewing', 'yt-dlp update failed'], yt_dlp: null }), {
+    status: 'degraded',
+    detail: 'Premium sign-in needs renewing. yt-dlp update failed',
+  })
 })
 
 test('Fill Forecast needs a day of data and a falling trend', () => {

@@ -30,6 +30,7 @@ export interface DockerImage {
   Id: string
   RepoDigests: string[] | null
   RepoTags: string[] | null
+  Config?: { Labels?: Record<string, string> | null }
 }
 
 /** Minimal Docker Engine API client over the local socket. Read-only by design (ADR-0003). */

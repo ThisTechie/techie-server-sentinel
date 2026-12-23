@@ -26,6 +26,7 @@ export const ENV = {
   nasMount: env('SENTINEL_NAS_MOUNT'),
   ramClock: env('SENTINEL_RAM_CLOCK', '3200 MT/s'),
   thistechieHealthz: env('THISTECHIE_HEALTHZ_URL', 'http://127.0.0.1:8787/healthz'),
+  downloaderHealthz: env('DOWNLOADER_HEALTHZ_URL', 'http://127.0.0.1:8447/healthz'),
   ipEchoUrl: env('SENTINEL_IP_ECHO_URL', 'https://api.ipify.org'),
 }
 
@@ -93,6 +94,7 @@ export const DEFAULT_SETTINGS: Settings = {
     deunhealth: { group: 'media', critical: false, alerts: 'all' },
     plex: { group: 'servers', critical: false, alerts: 'all' },
     jellyfin: { group: 'servers', critical: false, alerts: 'all' },
+    downloader: { group: 'servers', critical: false, alerts: 'all' },
     amp: { group: 'game', critical: false, alerts: 'all' },
     playit: { group: 'game', critical: false, alerts: 'all' },
     samba: { group: 'host', critical: false, alerts: 'all' },
@@ -105,7 +107,7 @@ export const DEFAULT_SETTINGS: Settings = {
     '/': { warnPct: 15, warnGb: 50, critPct: 5, critGb: 15, forecast: true, forecastDays: 3 },
     '/boot/efi': { warnPct: 15, warnGb: 0.1, critPct: 5, critGb: 0.05, forecast: false, forecastDays: 3 },
   },
-  approvedExposures: ['443/jellyfin', '8443/'],
+  approvedExposures: ['443/jellyfin', '443/downloader', '8443/'],
   sensors: {
     coretemp_pkg: { label: 'CPU package', visible: true },
     nvme_composite: { label: 'NVMe', visible: true },
