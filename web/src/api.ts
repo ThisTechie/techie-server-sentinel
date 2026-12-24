@@ -1,6 +1,8 @@
 // The Dashboard's view of Sentinel: polled state, the live feed and API calls.
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type {
+  BackupSettings,
+  BackupView,
   History,
   HistoryRange,
   LiveSample,
@@ -53,6 +55,10 @@ export const api = {
   decide: (id: number, choice: MediaQuality | 'deny', opts: { reason?: string; confirmed?: boolean } = {}) => call('POST', `/api/media/requests/${id}/decide`, { choice, ...opts }),
   requesters: () => call<MediaRequester[]>('GET', '/api/media/requesters'),
   testMessage: (discordId: string) => call<{ result: 'sent' | 'refused' | 'offline' }>('POST', '/api/media/test-message', { discordId }),
+  backup: () => call<BackupView>('GET', '/api/backup'),
+  saveBackup: (s: BackupSettings) => call<BackupView>('PUT', '/api/backup', s),
+  pauseBackup: (days: number) => call<BackupView>('POST', '/api/backup/pause', { days }),
+  runBackup: (confirmed: boolean) => call<BackupView>('POST', '/api/backup/run', { confirmed }),
   history: (range: Range) => call<History>('GET', `/api/history?range=${range}`),
 }
 

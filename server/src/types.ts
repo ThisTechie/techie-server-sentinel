@@ -371,3 +371,46 @@ export interface MediaRequester {
   /** Null until Sentinel has tried to message them. */
   reachable: boolean | null
 }
+
+// ---------- backups (spec §17) ----------
+
+export type BackupSchedule = '6h' | '12h' | 'daily' | 'twice-weekly' | 'weekly'
+
+export interface BackupSettings {
+  schedule: BackupSchedule
+  time: string
+  /** The night a weekly backup belongs to. */
+  weekday: 'Mon' | 'Tue' | 'Wed' | 'Thu' | 'Fri' | 'Sat' | 'Sun'
+  smartDelay: boolean
+  /** Null waits without a limit. */
+  maxDelayHours: number | null
+  pausedUntil: number | null
+}
+
+/** What the server-backup service publishes. Times are in milliseconds. */
+export interface BackupStatus {
+  version: 1
+  updatedAt: number
+  phase: 'idle' | 'waiting' | 'running'
+  step: string | null
+  percent: number | null
+  runStartedAt: number | null
+  settings: BackupSettings
+  paused: boolean
+  nextDue: number
+  overdueAt: number
+  waitingSince: number | null
+  /** Null while waiting without a limit. */
+  waitUntil: number | null
+  lastSuccess: { startedAt: number; finishedAt: number; addedBytes: number; totalBytes: number; files: number; databases: number; warnings: string[]; warningCount: number } | null
+  lastError: { at: number; message: string } | null
+  damage: string | null
+  activity: { players: number | null; streams: number | null; at: number } | null
+}
+
+export interface BackupView {
+  installed: boolean
+  settings: BackupSettings
+  status: BackupStatus | null
+  runRequested: boolean
+}

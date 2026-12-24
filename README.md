@@ -1,6 +1,6 @@
 # Techie Server Sentinel
 
-Watches a home server (the Host): hardware, temperatures, Watched Services, storage, updates and Tailscale Funnel exposure. It reports through a Dashboard (tailnet only) and its own Discord bot. It also follows media Requests from Seerr to Jellyfin. It only observes, with one exception: the Operator can approve or deny Seerr Requests through it (ADR-0006).
+Watches a home server (the Host): hardware, temperatures, Watched Services, storage, updates and Tailscale Funnel exposure. It reports through a Dashboard (tailnet only) and its own Discord bot. It also follows media Requests from Seerr to Jellyfin. It only observes, with two exceptions: the Operator can approve or deny Seerr Requests (ADR-0006) and schedule Backups (ADR-0007) through it.
 
 - Design: [docs/spec.md](docs/spec.md), language: [CONTEXT.md](CONTEXT.md), decisions: [docs/adr/](docs/adr/)
 - Dashboard: https://your-host.your-tailnet.ts.net:8445 (set by SENTINEL_TAILNET_NAME)

@@ -41,6 +41,8 @@ export const ENV = {
   jellyfinKey: env('JELLYFIN_API_KEY'),
   /** Where Linux describes running processes. Only tests change it. */
   procDir: env('SENTINEL_PROC_DIR', '/proc'),
+  /** Shared with the server-backup service, which runs as root (ADR-0007). */
+  backupDir: env('SENTINEL_BACKUP_DIR', '/var/lib/server-backup'),
   stagingDir: env('SENTINEL_STAGING_DIR', '/opt/servarr/downloads'),
   // Addresses the Operator's browser can open, for links.
   jellyfinLink: env('JELLYFIN_LINK', `https://${env('SENTINEL_TAILNET_NAME', 'localhost')}/jellyfin`).replace(/\/+$/, ''),
@@ -69,6 +71,7 @@ export const RULES: (RuleInfo & Omit<RuleSetting, 'id' | 'enabled' | 'mention'>)
   { id: 'volume_space', name: 'Volume free space', condition: "below the Volume's thresholds", unit: null, severity: 'Warning', threshold: null, holdSeconds: 300 },
   { id: 'fill_forecast', name: 'Fill Forecast', condition: "full within the Volume's forecast days", unit: null, severity: 'Warning', threshold: null, holdSeconds: 0 },
   { id: 'drive_health', name: 'Drive health', condition: 'SMART critical warning or any media error', unit: null, severity: 'Critical', threshold: null, holdSeconds: 0 },
+  { id: 'backup', name: 'Backup overdue or damaged', condition: 'no good backup within the time its schedule allows, or a failed check', unit: null, severity: 'Warning', threshold: null, holdSeconds: 0 },
   { id: 'security_updates', name: 'Security updates pending', condition: 'longer than {t} h', unit: 'h', severity: 'Warning', threshold: 24, holdSeconds: 0 },
   { id: 'reboot_required', name: 'Reboot Required', condition: 'longer than {t} days', unit: 'days', severity: 'Warning', threshold: 3, holdSeconds: 0 },
   { id: 'firmware_update', name: 'Firmware update available', condition: 'any', unit: null, severity: 'Info', threshold: null, holdSeconds: 0 },

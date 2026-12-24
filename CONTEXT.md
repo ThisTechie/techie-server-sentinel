@@ -167,6 +167,20 @@ _Avoid_: Stalled (which means nothing reached qBittorrent; qBittorrent's own "st
 The condition of an approved Request whose title is not out yet. It is not Failed, Stalled or Blocked.
 _Avoid_: Pending (which means awaiting the Operator's decision)
 
+### Backups
+
+**Backup**:
+One encrypted, restorable copy of the Host's own data on the Synology, made by a separate root service that Sentinel schedules but does not run.
+_Avoid_: Snapshot, sync, archive
+
+**Overdue Backup**:
+The condition of having no successful Backup within the time its schedule allows. A pause stops the clock.
+_Avoid_: Missed, late
+
+**Smart Delay**:
+Holding a due Backup while people are playing or watching, up to the Operator's longest wait, if there is one.
+_Avoid_: Snooze (which is for Alert Rules), pause (which is for whole days)
+
 ### ThisTechie AI
 
 **ThisTechie AI**:

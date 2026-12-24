@@ -18,7 +18,7 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 
 ### Non-goals
 
-- **No remediation.** Sentinel never restarts services, applies updates or changes configuration on the Host (ADR-0003). Its only write action is approving or denying Requests in Seerr (ADR-0006).
+- **No remediation.** Sentinel never restarts services, applies updates or changes configuration on the Host (ADR-0003). Its only write actions are approving or denying Requests in Seerr (ADR-0006) and scheduling Backups (ADR-0007).
 - **No collection of its own metrics.** Netdata is the metrics source (ADR-0001).
 - **No multi-host or multi-user support.** There is one Host and one Operator.
 - **No free-space monitoring of the Synology.** Only its connectivity is watched.
@@ -168,6 +168,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | Volume free space | below the Volume's thresholds | Warning or Critical, per threshold | 5 min |
 | Fill Forecast | full within 3 days | Warning | — |
 | Drive health | SMART warning, or any media error | Critical | immediate |
+| Backup overdue or damaged | no good Backup within the time its schedule allows (§17); damaged is Critical | Warning | — |
 | Security updates pending | for more than 24 h | Warning | — |
 | Reboot Required | for more than 3 days | Warning | — |
 | Firmware update available | any | Info | — |
@@ -431,3 +432,19 @@ The rating is cautious: it assumes the whole Request is on the disk at once, tho
 3. Create a separate Guild for Requesters and invite Sentinel and each of them. Discord bots can reliably message only people they share a Guild with. Sentinel needs no channel permissions there, except View Channel, Send Messages and Embed Links in the Media Board's channel (§9).
 4. Add each Requester's Discord ID in Settings and send a test message.
 5. Optional: change Seerr's default quality from `Any` to `HD-1080p` for movies and shows. Requests that Seerr approves automatically, including the Operator's own, never reach the buttons and use that default.
+
+## 17. Backups
+
+`server-backup`, a root service outside this repository, backs up the Host. Sentinel controls and watches it through files (ADR-0007). The folder is `SENTINEL_BACKUP_DIR`, `/var/lib/server-backup` by default. Without it, the page says Backups are not installed and the Alert Rule stays quiet.
+
+**Settings, Backups** has its own Save, because the choices go to the service, not to Sentinel's Settings:
+
+| Control | Choices |
+|---|---|
+| How often | Every 6 or 12 hours, every night, twice a week (Sunday and Thursday nights), once a week |
+| Start time, night | 04:00 and Sunday by default. A start before noon falls on the morning after the chosen night |
+| Smart delay | Waits while anyone is on Minecraft or watching Jellyfin, for 1 to 12 hours at most (4 by default) or with no limit. An overdue Backup still raises an Alert |
+| Pause | 1 to 30 days, or resume |
+| Back up now | Ignores a pause and the smart delay. Asks first if people are online |
+
+**Overdue** means no good Backup for 1 day (every 6 h), 1.5 days (12 h), 2 days (nightly), 5 days (twice a week) or 9 days (weekly). The service works out the time; a pause stops the clock.

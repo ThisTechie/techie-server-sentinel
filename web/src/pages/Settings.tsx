@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { ago, api, useSnapshot, type MediaRequester, type RuleSetting, type Settings as SettingsT, type SettingsPayload, type Severity } from '../api'
+import { Backups } from './Backups'
 import { Loading } from './Overview'
 
-const SECTIONS = ['Alert rules', 'Notifications', 'Reports', 'Media requests', 'Watched services', 'Storage', 'Public exposure', 'Sensors', 'Check intervals', 'Access and secrets'] as const
+const SECTIONS = ['Alert rules', 'Notifications', 'Reports', 'Media requests', 'Watched services', 'Storage', 'Backups', 'Public exposure', 'Sensors', 'Check intervals', 'Access and secrets'] as const
 type Section = (typeof SECTIONS)[number]
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
 const REPORT_SECTIONS = [
@@ -494,6 +495,8 @@ export default function Settings() {
               {saveBar()}
             </>
           )}
+
+          {section === 'Backups' && <Backups />}
 
           {section === 'Check intervals' && (
             <>

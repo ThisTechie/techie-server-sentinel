@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { acknowledge, snooze, unsnooze } from './alerts.ts'
+import { BackupInputError, backupView, PeopleOnline, pauseBackups, runBackupNow, saveBackupSettings } from './backup.ts'
 import { ENV, RULE_INFO } from './config.ts'
 import { getSettings, kvGet, saveSettings } from './db.ts'
 import { discordChannels, discordGuilds, sendReport, sendTestMessage } from './discord.ts'
@@ -222,6 +223,21 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     const b = await readJson<{ discordId: string }>(req)
     if (typeof b.discordId !== 'string' || !/^\d{17,20}$/.test(b.discordId)) throw new HttpError(400, 'Enter a Discord user ID first')
     return send(res, 200, { result: await sendTestMessage(b.discordId) })
+  }
+  if (route === 'GET /api/backup') return send(res, 200, backupView())
+  if (route === 'PUT /api/backup' || route === 'POST /api/backup/pause' || route === 'POST /api/backup/run') {
+    const b = await readJson<{ days?: unknown; confirmed?: unknown }>(req)
+    try {
+      if (req.method === 'PUT') saveBackupSettings(b)
+      else if (url.pathname.endsWith('/pause')) pauseBackups(b?.days)
+      else runBackupNow(b?.confirmed === true)
+    } catch (e) {
+      if (e instanceof PeopleOnline) return send(res, 409, { error: e.message, needsConfirmation: true })
+      if (e instanceof BackupInputError) throw new HttpError(400, e.message)
+      throw e
+    }
+    log.info(`Backups: ${route} from the Dashboard`)
+    return send(res, 200, backupView())
   }
   if (route === 'POST /api/updates/check') {
     void checkDueSources(true)
