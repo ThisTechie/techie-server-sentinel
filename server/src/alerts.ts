@@ -1,4 +1,5 @@
 import os from 'node:os'
+import { backupHits } from './backup.ts'
 import { RULES } from './config.ts'
 import { db, getSettings } from './db.ts'
 import { exposureState } from './exposure.ts'
@@ -128,6 +129,7 @@ function evaluators(): Record<string, Evaluator> {
       const why = [...sm.criticalWarnings, ...(sm.mediaErrors ? [`${sm.mediaErrors} media errors in the last hour`] : [])]
       return why.length ? [{ subjectKey: 'nvme0', subject: sm.model, value: why.join(', ') }] : []
     },
+    backup: () => backupHits(),
     security_updates: (r) => {
       const since = oldestSecuritySince()
       if (since === null || Date.now() - since < (r.threshold ?? 24) * 3_600_000) return []

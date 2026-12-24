@@ -1,6 +1,8 @@
 // The Dashboard's view of Sentinel: polled state, the live feed and API calls.
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type {
+  BackupSettings,
+  BackupView,
   History,
   HistoryRange,
   LiveSample,
@@ -22,6 +24,10 @@ export const CORES = 4
 export const WINDOW = 900
 export type Range = HistoryRange
 export const RANGE_SECONDS: Record<Range, number> = { '15m': 900, '1h': 3600, '6h': 21600, '24h': 86400, '7d': 604800 }
+
+/** "copying files, 40%" */
+export const backupStep = (b: { step: string | null; percent: number | null }) =>
+  [b.step && b.step[0].toLowerCase() + b.step.slice(1), b.percent !== null && `${b.percent}%`].filter(Boolean).join(', ')
 
 // ---------- requests ----------
 
@@ -53,6 +59,10 @@ export const api = {
   decide: (id: number, choice: MediaQuality | 'deny', opts: { reason?: string; confirmed?: boolean } = {}) => call('POST', `/api/media/requests/${id}/decide`, { choice, ...opts }),
   requesters: () => call<MediaRequester[]>('GET', '/api/media/requesters'),
   testMessage: (discordId: string) => call<{ result: 'sent' | 'refused' | 'offline' }>('POST', '/api/media/test-message', { discordId }),
+  backup: () => call<BackupView>('GET', '/api/backup'),
+  saveBackup: (s: BackupSettings) => call<BackupView>('PUT', '/api/backup', s),
+  pauseBackup: (days: number) => call<BackupView>('POST', '/api/backup/pause', { days }),
+  runBackup: (confirmed: boolean) => call<BackupView>('POST', '/api/backup/run', { confirmed }),
   history: (range: Range) => call<History>('GET', `/api/history?range=${range}`),
 }
 

@@ -1,4 +1,5 @@
 import { alertsView, snoozesView } from './alerts.ts'
+import { backupRunning } from './backup.ts'
 import { getSettings } from './db.ts'
 import { discordStatus } from './discord.ts'
 import { exposureState } from './exposure.ts'
@@ -8,6 +9,7 @@ import { servicesView } from './services.ts'
 import { smartView, volumesView } from './storage.ts'
 import type { ServiceGroup, Snapshot } from './types.ts'
 import { rebootRequiredSince, updatesView } from './updates.ts'
+import { usageView } from './usage.ts'
 
 export function groupsView(): ServiceGroup[] {
   const s = getSettings()
@@ -19,6 +21,8 @@ export async function snapshot(): Promise<Snapshot> {
   const { criticalWarnings: _, ...smart } = smartView()
   return {
     generatedAt: Date.now(),
+    usage: usageView(),
+    backupRunning: backupRunning(),
     services: servicesView(),
     groups: groupsView(),
     alerts: alertsView(),

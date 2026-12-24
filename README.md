@@ -1,6 +1,6 @@
 # Techie Server Sentinel
 
-Watches a home server (the Host): hardware, temperatures, Watched Services, storage, updates and Tailscale Funnel exposure. It reports through a Dashboard (tailnet only) and its own Discord bot. It also follows media Requests from Seerr to Jellyfin. It only observes, with one exception: the Operator can approve or deny Seerr Requests through it (ADR-0006).
+Watches a home server (the Host): hardware, temperatures, Watched Services, storage, updates and Tailscale Funnel exposure. It reports through a Dashboard (tailnet only) and its own Discord bot. It also follows media Requests from Seerr to Jellyfin. It only observes, with two exceptions: the Operator can approve or deny Seerr Requests (ADR-0006) and schedule Backups (ADR-0007) through it.
 
 - Design: [docs/spec.md](docs/spec.md), language: [CONTEXT.md](CONTEXT.md), decisions: [docs/adr/](docs/adr/)
 - Dashboard: https://your-host.your-tailnet.ts.net:8445 (set by SENTINEL_TAILNET_NAME)
@@ -63,6 +63,15 @@ Sentinel follows Requests from Seerr through qBittorrent to Jellyfin, on the Med
 5. Optional: in Seerr's Radarr and Sonarr settings, change the default quality from `Any` to `HD-1080p`. Requests that Seerr approves by itself, such as an admin's, use that default.
 
 The first run with `SEERR_API_KEY` set marks every Request already decided as backlog: shown on the page, with no Alerts or messages.
+
+## Players
+
+Overview shows whether anyone is watching Jellyfin or playing on an AMP server, and Backups can wait for them. AMP only tells a signed-in account, so create one for Sentinel:
+
+1. In AMP, add a user such as `sentinel` with a password of its own and two-factor sign-in off. Under its permissions, All Instances, allow only Manage for each game server. Do the same for every server you add later.
+2. Put its name and password in `.env` as `AMP_USER` and `AMP_PASSWORD`, then restart Sentinel.
+
+Without the account, only Minecraft servers are counted. A few AMP games don't report players at all.
 
 ## Development
 
