@@ -16,7 +16,7 @@ export default function Alerts() {
   const firing = snap.alerts.filter((a) => !a.resolvedAt)
   const resolved = snap.alerts.filter((a) => a.resolvedAt)
   const act = (p: Promise<unknown>) => p.then(() => setError(null)).catch((e: Error) => setError(e.message))
-  const snoozedUntil = (rule: string) => snap.snoozes.find((s) => s.rule === rule)?.until
+  const snoozeOf = (a: { rule: string; subjectKey: string }) => snap.snoozes.find((s) => s.rule === a.rule && (!s.subject || s.subject.key === a.subjectKey))
 
   return (
     <div>
@@ -26,7 +26,8 @@ export default function Alerts() {
         <h2 id="h-firing">Firing <span className="aside">{firing.length}</span></h2>
         {firing.length === 0 && <p className="muted">Nothing is firing.</p>}
         {firing.map((a) => {
-          const until = snoozedUntil(a.rule)
+          const snz = snoozeOf(a)
+          const services = a.rule.startsWith('service_')
           return (
             <div className="alert-row" key={a.id}>
               <span className={`sev-bar ${a.severity}`} aria-hidden />
@@ -35,7 +36,7 @@ export default function Alerts() {
                 <div className="meta">
                   <span className={`sev ${a.severity}`}>{a.severity}</span>. Rule: {a.ruleName}. Firing for {duration(Date.now() - a.startedAt)}.
                   {a.acknowledged && ' Acknowledged, reminders stopped.'}
-                  {until && ` Rule snoozed until ${new Date(until).toLocaleString()}.`}
+                  {snz && ` ${snz.subject ? 'Snoozed' : 'Whole rule snoozed'} until ${new Date(snz.until).toLocaleString()}.`}
                 </div>
               </div>
               <div className="actions">
@@ -43,19 +44,25 @@ export default function Alerts() {
                   {a.acknowledged ? 'Acknowledged' : 'Acknowledge'}
                 </button>
                 <select
-                  aria-label={`Snooze ${a.ruleName}`}
+                  aria-label={`Snooze ${a.ruleName}, ${a.subject}`}
                   value=""
                   onChange={(e) => {
                     const v = e.target.value
-                    act(v === 'clear' ? api.unsnooze(a.rule) : api.snooze(a.rule, v === 'tomorrow' ? tomorrowNineHours() : Number(v)))
+                    if (v === 'clear') return act(api.unsnooze(a.rule, snz?.subject?.key))
+                    const [scope, time] = v.split(':')
+                    act(api.snooze(scope === 'rule' ? { rule: a.rule } : { alert: a.id }, time === 'tomorrow' ? tomorrowNineHours() : Number(time)))
                   }}
                 >
-                  <option value="" disabled>Snooze rule</option>
-                  <option value="1">for 1 hour</option>
-                  <option value="4">for 4 hours</option>
-                  <option value="24">for 24 hours</option>
-                  <option value="tomorrow">until tomorrow 9:00</option>
-                  {until && <option value="clear">End snooze</option>}
+                  <option value="" disabled>Snooze</option>
+                  {([['this', services ? `Only ${a.subject}` : 'Only this'], ['rule', `All of "${a.ruleName}"`]] as const).map(([scope, label]) => (
+                    <optgroup key={scope} label={label}>
+                      <option value={`${scope}:1`}>for 1 hour</option>
+                      <option value={`${scope}:4`}>for 4 hours</option>
+                      <option value={`${scope}:24`}>for 24 hours</option>
+                      <option value={`${scope}:tomorrow`}>until tomorrow 9:00</option>
+                    </optgroup>
+                  ))}
+                  {snz && <option value="clear">End snooze</option>}
                 </select>
               </div>
             </div>
@@ -65,12 +72,12 @@ export default function Alerts() {
 
       {snap.snoozes.length > 0 && (
         <section className="panel" aria-labelledby="h-snz" style={{ marginBottom: 16 }}>
-          <h2 id="h-snz">Snoozed rules <span className="aside">These fire no new Alerts until the time shown.</span></h2>
+          <h2 id="h-snz">Snoozed <span className="aside">These fire no new Alerts until the time shown.</span></h2>
           {snap.snoozes.map((s) => (
-            <div key={s.rule} style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '4px 0' }}>
-              <span>{s.ruleName}</span>
+            <div key={`${s.rule} ${s.subject?.key ?? ''}`} style={{ display: 'flex', gap: 12, alignItems: 'center', padding: '4px 0' }}>
+              <span>{s.ruleName}{s.subject ? `: ${s.subject.name}` : ' (whole rule)'}</span>
               <span className="muted">until {new Date(s.until).toLocaleString()}</span>
-              <button className="btn" onClick={() => act(api.unsnooze(s.rule))}>End snooze</button>
+              <button className="btn" onClick={() => act(api.unsnooze(s.rule, s.subject?.key))}>End snooze</button>
             </div>
           ))}
         </section>

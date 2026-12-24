@@ -111,7 +111,7 @@ export default function Settings() {
   const save = async () => {
     setSaving(true)
     try {
-      const p = await api.saveSettings(draft)
+      const p = await api.saveSettings(draft, payload.revision)
       setPayload(p)
       setDraft(structuredClone(p.settings))
       setStatus({ kind: 'ok', text: 'Saved.' })

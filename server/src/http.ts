@@ -1,7 +1,8 @@
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
 import http from 'node:http'
 import path from 'node:path'
-import { acknowledge, snooze, unsnooze } from './alerts.ts'
+import { acknowledge, snooze, snoozeAlert, unsnooze } from './alerts.ts'
 import { BackupInputError, backupView, PeopleOnline, pauseBackups, runBackupNow, saveBackupSettings } from './backup.ts'
 import { ENV, RULE_INFO } from './config.ts'
 import { getSettings, kvGet, saveSettings } from './db.ts'
@@ -85,10 +86,13 @@ function authorise(req: http.IncomingMessage): void {
 
 // ---------- settings ----------
 
+const revision = () => createHash('sha256').update(JSON.stringify(getSettings())).digest('hex').slice(0, 16)
+
 function settingsPayload(): SettingsPayload {
   const s = getSettings()
   return {
     settings: s,
+    revision: revision(),
     rules: RULE_INFO,
     discordGuilds: discordGuilds(),
     discordChannels: discordChannels(s.discord.guildId),
@@ -120,6 +124,8 @@ function validateSettings(s: Settings): void {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.reports?.dailyTime ?? '')) bad('report time')
   for (const v of Object.values(s.discord ?? {})) if (typeof v !== 'string' || (v && !/^\d{5,25}$/.test(v))) bad('Discord ID')
   if (s.presence !== undefined && !['media', 'all', 'off'].includes(s.presence)) bad('bot presence')
+  for (const g of s.groups ?? []) if (typeof g?.id !== 'string' || typeof g.name !== 'string') bad('group')
+  for (const [id, v] of Object.entries(s.services ?? {})) if (typeof v?.group !== 'string' || typeof v.critical !== 'boolean' || !['all', 'down', 'none'].includes(v.alerts)) bad(`service ${id}`)
   const m = s.media
   if (m) {
     if (typeof m.approvals !== 'boolean' || typeof m.messages !== 'boolean') bad('media switches')
@@ -134,6 +140,7 @@ function validateSettings(s: Settings): void {
     if (!isNum(iv.synologyTimeoutSeconds, 1, 30)) bad('Synology timeout')
     if (!isNum(iv.aptHours, 1, 168) || !isNum(iv.otherUpdatesHours, 1, 168)) bad('update interval')
     if (!isNum(iv.funnelMinutes, 1, 60)) bad('Funnel interval')
+    if (!isNum(iv.smartHours, 1, 168)) bad('drive health interval')
   }
   for (const v of Object.values(s.volumes ?? {})) {
     if (![v.warnPct, v.critPct].every((x) => isNum(x, 0, 100)) || ![v.warnGb, v.critGb].every((x) => isNum(x, 0)) || !isNum(v.forecastDays, 1, 365)) bad('volume thresholds')
@@ -169,6 +176,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   if (route === 'GET /api/settings') return send(res, 200, settingsPayload())
   if (route === 'PUT /api/settings') {
     const body = await readJson<Settings>(req)
+    if (req.headers['if-match'] !== revision()) throw new HttpError(409, 'Settings were changed in another tab or window. Reload this page, then make your change again.')
     validateSettings(body)
     saveSettings(body)
     log.info('Settings saved from the Dashboard')
@@ -180,17 +188,22 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     return send(res, 200, { ok: true })
   }
   if (route === 'POST /api/snoozes') {
-    const b = await readJson<{ rule: string; hours: number }>(req)
+    const b = await readJson<{ rule?: string; alert?: number; hours: number }>(req)
     if (!isNum(b.hours, 0.25, 24 * 30)) throw new HttpError(400, 'Invalid duration')
+    const until = Date.now() + b.hours * 3_600_000
+    if (b.alert !== undefined) {
+      if (!Number.isInteger(b.alert) || !snoozeAlert(b.alert, until)) throw new HttpError(404, 'No such Alert')
+      return send(res, 200, { ok: true })
+    }
     try {
-      snooze(b.rule, Date.now() + b.hours * 3_600_000)
+      snooze(String(b.rule), until)
     } catch (e) {
       throw new HttpError(400, errMsg(e))
     }
     return send(res, 200, { ok: true })
   }
   if (req.method === 'DELETE' && (m = url.pathname.match(/^\/api\/snoozes\/([\w-]+)$/))) {
-    unsnooze(m[1])
+    unsnooze(m[1], url.searchParams.get('subject') ?? '')
     return send(res, 200, { ok: true })
   }
   if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/reports\/(daily|weekly)$/))) {

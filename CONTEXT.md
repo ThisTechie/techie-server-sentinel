@@ -55,7 +55,7 @@ An Alert the Operator has seen; it stays Firing but no longer sends reminders.
 _Avoid_: Muted, dismissed
 
 **Snoozed**:
-An Alert Rule temporarily prevented from firing new Alerts until a set time.
+An Alert Rule, or one subject of it such as a single Watched Service, temporarily prevented from firing new Alerts until a set time.
 _Avoid_: Muted, disabled, paused
 
 **Severity**:

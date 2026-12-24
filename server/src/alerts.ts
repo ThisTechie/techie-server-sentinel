@@ -7,9 +7,9 @@ import { latest, netdataOk, ring } from './live.ts'
 import { mediaHits } from './media.ts'
 import { dim } from './netdata.ts'
 import { SERVICES, state as serviceState, vpn } from './services.ts'
-import { smartView, volumesView } from './storage.ts'
+import { recentMediaErrors, smartView, volumesView } from './storage.ts'
 import type { Alert, RuleSetting, Severity, Snooze } from './types.ts'
-import { oldestSecuritySince, rebootRequiredSince, updatesView } from './updates.ts'
+import { confirmSecurity, oldestSecuritySince, rebootRequiredSince, updatesView } from './updates.ts'
 import { fmtDuration, log } from './util.ts'
 
 /** A rule's condition holding for one subject right now. */
@@ -136,13 +136,15 @@ function evaluators(): Record<string, Evaluator> {
     drive_health: () => {
       const sm = smartView()
       if (sm.health === 'Unknown') return null
-      const why = [...sm.criticalWarnings, ...(sm.mediaErrors ? [`${sm.mediaErrors} media errors in the last hour`] : [])]
+      const why = [...sm.criticalWarnings, ...(recentMediaErrors() ? [`${sm.mediaErrors} media error${sm.mediaErrors === 1 ? '' : 's'}, the last ${fmtDuration(Date.now() - sm.lastMediaErrorAt!)} ago`] : [])]
       return why.length ? [{ subjectKey: 'nvme0', subject: sm.model, value: why.join(', ') }] : []
     },
     backup: () => backupHits(),
     security_updates: (r) => {
       const since = oldestSecuritySince()
       if (since === null || Date.now() - since < (r.threshold ?? 24) * 3_600_000) return []
+      // unattended-upgrades often installs them just before this fires, so look again first.
+      if (!confirmSecurity()) return null
       const n = updatesView().updates.filter((u) => u.security).length
       return [{ subjectKey: 'security', subject: 'Security Updates', value: `${n} pending for ${fmtDuration(Date.now() - since)}` }]
     },
@@ -188,9 +190,9 @@ function mentionFor(rule: RuleSetting, severity: Severity): boolean {
   return getSettings().mentionPolicy[severity]
 }
 
-export function snoozedUntil(rule: string, now = Date.now()): number | null {
-  const row = db.prepare('SELECT until FROM snoozes WHERE rule = ?').get(rule) as { until: number } | undefined
-  return row && row.until > now ? row.until : null
+/** Whether new Alerts are held back for this subject, by a snooze of its own or of the whole rule. */
+export function isSnoozed(rule: string, subjectKey: string, now = Date.now()): boolean {
+  return !!db.prepare("SELECT 1 FROM subject_snoozes WHERE rule = ? AND subject_key IN ('', ?) AND until > ?").get(rule, subjectKey, now)
 }
 
 export function evaluate(now = Date.now()): void {
@@ -235,7 +237,7 @@ export function evaluate(now = Date.now()): void {
       const since = pendingSince.get(key) ?? now
       pendingSince.set(key, since)
       if (now - since < rule.holdSeconds * 1000) continue
-      if (snoozedUntil(rule.id, now)) continue
+      if (isSnoozed(rule.id, h.subjectKey, now)) continue
       pendingSince.delete(key)
       const r = db
         .prepare('INSERT INTO alerts (rule, subject_key, severity, subject, value, started_at, last_notified_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -252,7 +254,7 @@ function remind(now: number): void {
   const minutes = getSettings().reminderMinutes
   if (!minutes) return
   for (const a of openAlerts()) {
-    if (a.severity !== 'Critical' || a.acked_at || snoozedUntil(a.rule, now)) continue
+    if (a.severity !== 'Critical' || a.acked_at || isSnoozed(a.rule, a.subject_key, now)) continue
     if (now - (a.last_notified_at ?? a.started_at) < minutes * 60_000) continue
     db.prepare('UPDATE alerts SET last_notified_at = ? WHERE id = ?').run(now, a.id)
     const rule = getSettings().rules.find((r) => r.id === a.rule)
@@ -271,13 +273,31 @@ export function acknowledge(id: number): AlertRow | null {
   return row
 }
 
-export function snooze(rule: string, until: number): void {
+/** Snoozes one subject of a rule, such as one service, or the whole rule when none is given. */
+export function snooze(rule: string, until: number, subject?: { key: string; name: string }): void {
   if (!RULES.some((r) => r.id === rule)) throw new Error(`Unknown rule ${rule}`)
-  db.prepare('INSERT INTO snoozes (rule, until) VALUES (?, ?) ON CONFLICT(rule) DO UPDATE SET until = excluded.until').run(rule, until)
+  db.prepare('INSERT INTO subject_snoozes (rule, subject_key, subject, until) VALUES (?, ?, ?, ?) ON CONFLICT(rule, subject_key) DO UPDATE SET until = excluded.until, subject = excluded.subject').run(
+    rule,
+    subject?.key ?? '',
+    subject?.name ?? '',
+    until,
+  )
 }
 
-export function unsnooze(rule: string): void {
-  db.prepare('DELETE FROM snoozes WHERE rule = ?').run(rule)
+/** Snoozes only what this Alert is about. */
+export function snoozeAlert(id: number, until: number): AlertRow | null {
+  const a = getAlert(id)
+  if (a) snooze(a.rule, until, { key: a.subject_key, name: a.subject })
+  return a
+}
+
+export function unsnooze(rule: string, subjectKey = ''): void {
+  db.prepare('DELETE FROM subject_snoozes WHERE rule = ? AND subject_key = ?').run(rule, subjectKey)
+}
+
+/** Makes an open Alert speak up again although it was acknowledged, because it got worse. */
+export function remindAgain(rule: string): void {
+  db.prepare('UPDATE alerts SET acked_at = NULL, last_notified_at = 0 WHERE rule = ? AND resolved_at IS NULL').run(rule)
 }
 
 // ---------- views ----------
@@ -289,6 +309,7 @@ export function toAlert(a: AlertRow): Alert {
     ruleName: ruleName(a.rule),
     severity: a.severity,
     subject: a.subject,
+    subjectKey: a.subject_key,
     value: a.value,
     startedAt: a.started_at,
     resolvedAt: a.resolved_at,
@@ -309,8 +330,6 @@ export function alertsBetween(from: number, to: number): AlertRow[] {
 }
 
 export function snoozesView(now = Date.now()): Snooze[] {
-  return (db.prepare('SELECT rule, until FROM snoozes WHERE until > ? ORDER BY until').all(now) as { rule: string; until: number }[]).map((s) => ({
-    ...s,
-    ruleName: ruleName(s.rule),
-  }))
+  const rows = db.prepare('SELECT * FROM subject_snoozes WHERE until > ? ORDER BY until').all(now) as { rule: string; subject_key: string; subject: string; until: number }[]
+  return rows.map((r) => ({ rule: r.rule, ruleName: ruleName(r.rule), subject: r.subject_key ? { key: r.subject_key, name: r.subject } : null, until: r.until }))
 }

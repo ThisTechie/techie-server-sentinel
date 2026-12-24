@@ -35,10 +35,10 @@ export class ApiError extends Error {}
 /** The chosen quality is Too big; the message says how big. */
 export class NeedsConfirmation extends ApiError {}
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
   const r = await fetch(path, {
     method,
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const data = (await r.json().catch(() => ({}))) as T & { error?: string; needsConfirmation?: boolean }
@@ -49,10 +49,11 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const api = {
   ack: (id: number) => call('POST', `/api/alerts/${id}/ack`).then(refreshState),
-  snooze: (rule: string, hours: number) => call('POST', '/api/snoozes', { rule, hours }).then(refreshState),
-  unsnooze: (rule: string) => call('DELETE', `/api/snoozes/${encodeURIComponent(rule)}`).then(refreshState),
+  /** One Alert's subject, or a whole rule. */
+  snooze: (what: { alert: number } | { rule: string }, hours: number) => call('POST', '/api/snoozes', { ...what, hours }).then(refreshState),
+  unsnooze: (rule: string, subject = '') => call('DELETE', `/api/snoozes/${encodeURIComponent(rule)}?subject=${encodeURIComponent(subject)}`).then(refreshState),
   settings: () => call<SettingsPayload>('GET', '/api/settings'),
-  saveSettings: (s: Settings) => call<SettingsPayload>('PUT', '/api/settings', s).then((p) => (refreshState(), p)),
+  saveSettings: (s: Settings, revision: string) => call<SettingsPayload>('PUT', '/api/settings', s, { 'If-Match': revision }).then((p) => (refreshState(), p)),
   reportNow: (kind: 'daily' | 'weekly') => call<{ sent: boolean }>('POST', `/api/reports/${kind}`),
   checkUpdates: () => call('POST', '/api/updates/check'),
   media: () => call<MediaView>('GET', '/api/media'),

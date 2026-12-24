@@ -18,9 +18,9 @@ import {
   type Interaction,
   type TextChannel,
 } from 'discord.js'
-import { acknowledge, getAlert, onAlertEvent, openAlerts, setDiscordMessage, snooze, toAlert, type AlertRow } from './alerts.ts'
+import { acknowledge, getAlert, onAlertEvent, openAlerts, setDiscordMessage, snooze, snoozeAlert, toAlert, type AlertRow } from './alerts.ts'
 import { ENV, RULES } from './config.ts'
-import { getSettings, kvGet, kvSet, onSettings } from './db.ts'
+import { db, getSettings, kvGet, kvSet, onSettings } from './db.ts'
 import { onMediaButton, onMediaModal, syncMedia, testPayload, type EditResult, type Messenger, type Payload, type SendResult } from './discordMedia.ts'
 import { exposureState } from './exposure.ts'
 import { ring } from './live.ts'
@@ -104,7 +104,7 @@ function alertButtons(a: AlertRow): ActionRowBuilder<ButtonBuilder>[] {
   if (a.resolved_at !== null) return []
   const row = new ActionRowBuilder<ButtonBuilder>()
   if (!a.acked_at) row.addComponents(new ButtonBuilder().setCustomId(`ack:${a.id}`).setLabel('Acknowledge').setStyle(ButtonStyle.Primary))
-  for (const h of SNOOZE_HOURS) row.addComponents(new ButtonBuilder().setCustomId(`snooze:${a.rule}:${h}`).setLabel(`Snooze ${h} h`).setStyle(ButtonStyle.Secondary))
+  for (const h of SNOOZE_HOURS) row.addComponents(new ButtonBuilder().setCustomId(`snooze:${a.id}:${h}`).setLabel(`Snooze ${h} h`).setStyle(ButtonStyle.Secondary))
   return [row]
 }
 
@@ -182,14 +182,24 @@ function statusEmbed(): EmbedBuilder {
   return e
 }
 
+const STATUS_KEY = 'discord.statusBoard'
+let updatingStatus = false
+
 async function updateStatusBoard(): Promise<void> {
-  const ch = await channel(getSettings().discord.statusChannelId)
-  if (!ch) return
-  const key = `discord.statusMessage.${ch.id}`
-  const id = kvGet<string>(key)
-  const existing = id ? await ch.messages.fetch(id).catch(() => null) : null
-  if (existing) await existing.edit({ embeds: [statusEmbed()] })
-  else kvSet(key, (await ch.send({ embeds: [statusEmbed()] })).id)
+  if (updatingStatus) return
+  updatingStatus = true
+  try {
+    const id = getSettings().discord.statusChannelId
+    // Until December 2026 only the message was kept, under its channel.
+    const old = id ? kvGet<string>(`discord.statusMessage.${id}`) : null
+    const ref = kvGet<BoardRef>(STATUS_KEY) ?? (old ? { channelId: id, messageId: old } : null)
+    await syncBoard(id, ref, boardPort('Status Board', statusEmbed()), (r) => {
+      kvSet(STATUS_KEY, r)
+      if (old) db.prepare('DELETE FROM kv WHERE key = ?').run(`discord.statusMessage.${id}`)
+    })
+  } finally {
+    updatingStatus = false
+  }
 }
 
 // ---------- Media Board and presence ----------
@@ -218,14 +228,15 @@ function mediaBoardEmbed(m: MediaStatus): EmbedBuilder {
     .addFields(field('Watching on Jellyfin', m.watching), field('Requesting on Seerr', m.requesting))
 }
 
-function boardPort(m: MediaStatus): BoardPort {
+/** One message that is edited in place. */
+function boardPort(name: string, embed: EmbedBuilder): BoardPort {
   const attempt = async (what: string, f: () => Promise<unknown>) => {
     try {
       await f()
       return 'ok' as const
     } catch (e) {
       if (e instanceof DiscordAPIError && (e.code === RESTJSONErrorCodes.UnknownMessage || e.code === RESTJSONErrorCodes.UnknownChannel)) return 'gone' as const
-      log.warn(`Media Board ${what} failed:`, errMsg(e))
+      log.warn(`${name} ${what} failed:`, errMsg(e))
       return 'retry' as const
     }
   }
@@ -236,10 +247,10 @@ function boardPort(m: MediaStatus): BoardPort {
   }
   return {
     async send(channelId) {
-      const msg = await (await channel(channelId))?.send({ embeds: [mediaBoardEmbed(m)] })
+      const msg = await (await channel(channelId))?.send({ embeds: [embed] })
       return msg ? { channelId, messageId: msg.id } : null
     },
-    edit: (ref) => attempt('edit', async () => (await messages(ref)).edit(ref.messageId, { embeds: [mediaBoardEmbed(m)] })),
+    edit: (ref) => attempt('edit', async () => (await messages(ref)).edit(ref.messageId, { embeds: [embed] })),
     remove: (ref) => attempt('removal', async () => (await messages(ref)).delete(ref.messageId)),
   }
 }
@@ -264,7 +275,7 @@ async function refreshMedia(): Promise<void> {
   try {
     const m = currentMediaStatus()
     updatePresence(m)
-    await syncBoard(getSettings().discord.mediaBoardChannelId, kvGet<BoardRef>(BOARD_KEY), boardPort(m), (ref) => kvSet(BOARD_KEY, ref))
+    await syncBoard(getSettings().discord.mediaBoardChannelId, kvGet<BoardRef>(BOARD_KEY), boardPort('Media Board', mediaBoardEmbed(m)), (ref) => kvSet(BOARD_KEY, ref))
   } catch (e) {
     log.warn('Media Board update failed:', errMsg(e))
   } finally {
@@ -293,10 +304,17 @@ function reportEmbed(r: Report): EmbedBuilder {
   return e
 }
 
-export async function sendReport(kind: ReportKind): Promise<boolean> {
-  const ch = await channel(getSettings().discord.reportsChannelId)
-  if (!ch) return false
-  await ch.send({ embeds: [reportEmbed(buildReport(kind))] })
+/** False when no channel is set. Throws when Discord cannot be reached. */
+export async function sendReport(kind: ReportKind, scheduled = false): Promise<boolean> {
+  const id = getSettings().discord.reportsChannelId
+  if (!ENV.discordToken || !id) return false
+  const ch = await channel(id)
+  if (!ch) throw new Error('the Reports channel cannot be reached')
+  await ch.send({
+    embeds: [reportEmbed(buildReport(kind))],
+    // A scheduled Report whose answer was lost is not posted twice.
+    ...(scheduled ? { nonce: `report-${kind}-${new Date().toLocaleDateString('en-CA')}`, enforceNonce: true } : {}),
+  })
   return true
 }
 
@@ -318,7 +336,7 @@ function commands() {
       .addIntegerOption((o) => o.setName('alert').setDescription('Alert number').setRequired(true)),
     new SlashCommandBuilder()
       .setName('snooze')
-      .setDescription('Snooze an Alert Rule')
+      .setDescription('Snooze a whole Alert Rule. The buttons on an Alert snooze only what it is about')
       .addStringOption((o) =>
         o
           .setName('rule')
@@ -357,7 +375,7 @@ async function onCommand(i: ChatInputCommandInteraction): Promise<void> {
     case 'report': {
       const kind = (i.options.getString('kind') ?? 'daily') as ReportKind
       await i.deferReply({ ephemeral: true })
-      const sent = await sendReport(kind)
+      const sent = await sendReport(kind).catch(() => false)
       return void (await i.editReply(sent ? `Posted the ${kind} Report in <#${getSettings().discord.reportsChannelId}>.` : { embeds: [reportEmbed(buildReport(kind))] }))
     }
     case 'alerts': {
@@ -420,8 +438,10 @@ async function onInteraction(i: Interaction): Promise<void> {
       await i.reply({ ephemeral: true, content: row ? `Acknowledged Alert #${row.id}.` : 'No such Alert.' })
     } else if (kind === 'snooze') {
       const until = Date.now() + Number(b) * 3_600_000
-      snooze(a, until)
-      await i.reply({ ephemeral: true, content: `Snoozed **${ruleName(a)}** until <t:${Math.floor(until / 1000)}:f>.` })
+      // Buttons on messages from before December 2026 name the rule, not the Alert.
+      const row = /^\d+$/.test(a) ? snoozeAlert(Number(a), until) : (snooze(a, until), null)
+      const what = row ? `${ruleName(row.rule)} for ${row.subject}` : ruleName(a)
+      await i.reply({ ephemeral: true, content: `Snoozed **${what}** until <t:${Math.floor(until / 1000)}:f>.` })
     }
   } catch (e) {
     log.error('Discord interaction failed:', e)

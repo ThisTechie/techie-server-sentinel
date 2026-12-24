@@ -112,7 +112,7 @@ A Service Group shows the worst Status of its members, ranked Down, then Degrade
 | apt | Simulated upgrade, flagging Security Updates. Also reads `/var/run/reboot-required`. | 6 h |
 | Firmware | `fwupdmgr get-updates` | 24 h |
 | snap | `snap refresh --list` | 24 h |
-| Container images | Compare the running image digest with the registry's latest | 24 h |
+| Container images | Look for a newer version tag written like the current one (5.3.0 finds 5.3.1) and built later, and compare the digest of the current tag to notice a rebuilt image | 24 h |
 | Tailscale, Netdata | Compare the installed version with the latest release | 24 h |
 
 These are observe-only. Sentinel never applies an update.
@@ -124,7 +124,7 @@ These are observe-only. Sentinel never applies an update.
 | apt | `sudo apt update`, then `sudo apt install --only-upgrade <package>`; for all at once, `sudo apt full-upgrade` |
 | Firmware | `sudo fwupdmgr refresh`, then `sudo fwupdmgr update <device id>`; applied at the next reboot |
 | snap | `sudo snap refresh <names>` (optional, since snapd refreshes on its own) |
-| Container images | `cd <compose dir> && docker compose pull <service> && docker compose up -d <service> <dependents>`, from the container's Compose labels. Containers sharing its network (qbittorrent on gluetun) are recreated with it. Containers not started by Compose (AMP) get no command. |
+| Container images | `cd <compose dir> && docker compose pull <service> && docker compose up -d <service> <dependents>`, from the container's Compose labels. Containers sharing its network (qbittorrent on gluetun) are recreated with it. Containers not started by Compose (AMP) get no command. For a newer version, a note says to change the tag in the Compose file first. |
 | Tailscale | apt if installed from the Tailscale apt repo, otherwise `sudo tailscale update`. Warns that the Dashboard drops briefly. |
 | Netdata | apt for `binpkg-deb` installs, the Netdata updater for static installs, per `.install-type` |
 | Reboot Required | `sudo reboot` |
@@ -141,7 +141,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 **Lifecycle.**
 - An Alert Rule must hold for its whole hold time before it fires. The Alert is then **Firing**, and becomes **Resolved** once the condition clears.
 - The Operator can **Acknowledge** an Alert. It stays Firing, but reminders stop.
-- The Operator can **Snooze** an Alert Rule until a chosen time. A Snoozed rule fires no new Alerts.
+- The Operator can **Snooze** what one Alert is about, such as one service, or a whole Alert Rule, until a chosen time. While Snoozed, it fires no new Alerts and sends no reminders. The buttons in Discord snooze only what the Alert is about, `/snooze` a whole rule, and the Dashboard offers both.
 
 **Reminders.** A Critical Alert that hasn't been acknowledged is re-posted every 30 minutes. The interval is configurable: 15, 30 or 60 minutes, or off.
 
@@ -169,10 +169,10 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | gluetun IP leak | VPN exit IP matches home IP | Critical | immediate |
 | Volume free space | below the Volume's thresholds | Warning or Critical, per threshold | 5 min |
 | Fill Forecast | full within 3 days | Warning | — |
-| Drive health | SMART warning, or any media error | Critical | immediate |
+| Drive health | SMART warning, or a media error in the last 30 days. New errors undo an acknowledgement | Critical | immediate |
 | Backup overdue or damaged | no good Backup within the time its schedule allows (§17); damaged is Critical | Warning | — |
-| Security updates pending | for more than 24 h | Warning | — |
-| Reboot Required | for more than 3 days | Warning | — |
+| Security updates pending | a package has waited for more than 24 h, confirmed by a check in the last 30 min | Warning | — |
+| Reboot Required | for more than 3 days since the first package that needed it | Warning | — |
 | Firmware update available | any | Info | — |
 | Unapproved Public Exposure | Funnel publishes something not approved | Critical | immediate |
 | Netdata unreachable | no metrics | Critical | 2 min |
@@ -187,7 +187,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | Channel | Content |
 |---|---|
 | #alerts | One message per Alert: Severity, rule, detail, and a link to the Dashboard. Each has **Acknowledge** and **Snooze** buttons (1 h, 4 h, 24 h). Resolved Alerts are posted as replies. Messages wait in the database until Discord accepts them, for up to 7 days, and say so when they are late. An Alert that ended before it could be sent arrives as one message, without a mention. |
-| #reports | A daily Report at 09:00 and a weekly Report on Mondays |
+| #reports | A daily Report at 09:00 and a weekly Report on Mondays. If Discord cannot be reached, it is tried again every minute for 6 hours |
 | #status | The **Status Board**: a single message, edited in place every minute, showing every Service Group and Watched Service |
 
 **Media Board.** Optional, and off until a channel is picked in Settings, Media requests. It is one message in any Guild Sentinel is in, normally the one shared with Requesters. It uses the Service Checks in §4 and the Funnel state in §7, and never shows Check Result details, which can hold addresses.
@@ -215,7 +215,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | `/report [daily\|weekly]` | Posts a Report now |
 | `/alerts` | Lists Firing Alerts |
 | `/ack <alert>` | Acknowledges an Alert |
-| `/snooze <rule> <duration>` | Snoozes an Alert Rule, found by typing part of its name |
+| `/snooze <rule> <duration>` | Snoozes a whole Alert Rule, found by typing part of its name |
 | `/updates` | Lists Pending Updates, highlighting Security Updates |
 
 ## 10. Dashboard
@@ -281,7 +281,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | Other Update Sources | 24 h |
 | Status Board and Media Board edit | 60 s |
 
-All intervals are configurable in Settings.
+All intervals are configurable in Settings. Saving Settings is refused if they were changed elsewhere since the page was opened.
 
 ## 13. Dependencies on other work
 

@@ -5,7 +5,7 @@ import { beforeEach, test } from 'node:test'
 
 process.env.SENTINEL_DB = path.join(os.tmpdir(), `sentinel-alerts-test-${process.pid}.sqlite3`)
 const { db, getSettings, recordCheck, restoreCheck, saveSettings } = await import('./db.ts')
-const { acknowledge, evaluate, getAlert, onAlertEvent, openAlerts, snooze, unsnooze } = await import('./alerts.ts')
+const { acknowledge, evaluate, getAlert, onAlertEvent, openAlerts, remindAgain, snooze, snoozeAlert, snoozesView, unsnooze } = await import('./alerts.ts')
 const { SERVICES, state } = await import('./services.ts')
 const { DEFAULT_SETTINGS } = await import('./config.ts')
 const { enqueue, flush, oldestQueued } = await import('./outbox.ts')
@@ -25,7 +25,7 @@ const at = (ms: number) => evaluate((clock += ms))
 
 beforeEach(() => {
   clock = Date.now()
-  db.exec('DELETE FROM alerts; DELETE FROM snoozes; DELETE FROM check_results; DELETE FROM alert_outbox')
+  db.exec('DELETE FROM alerts; DELETE FROM subject_snoozes; DELETE FROM check_results; DELETE FROM alert_outbox')
   saveSettings(structuredClone(DEFAULT_SETTINGS))
   for (const s of SERVICES) set(s.id, 'up')
   at(0)
@@ -201,4 +201,47 @@ test('messages keep their order, and a refused one does not block the rest', asy
   })
   assert.deepEqual(order, ['sonarr', 'radarr'])
   assert.equal(oldestQueued(), null)
+})
+
+// ---------- snoozing one subject ----------
+
+test('snoozing an Alert covers only its own service', () => {
+  set('sonarr', 'down')
+  at(0)
+  const a = openAlerts()[0]
+  snoozeAlert(a.id, clock + 60 * MIN)
+  assert.deepEqual(snoozesView(clock).map((s) => [s.rule, s.subject?.name]), [['service_down', 'sonarr']])
+  set('sonarr', 'up')
+  at(5000)
+  take()
+  set('sonarr', 'down')
+  set('radarr', 'down')
+  at(5000)
+  assert.deepEqual(take(), ['fired service_down radarr'])
+  unsnooze('service_down', 'sonarr')
+  at(5000)
+  assert.deepEqual(take(), ['fired service_down sonarr'])
+})
+
+test('a snoozed subject sends no reminders, but others do', () => {
+  set('gluetun', 'down')
+  set('docker', 'down')
+  at(0)
+  snoozeAlert(openAlerts().find((a) => a.subject_key === 'gluetun')!.id, clock + 60 * MIN)
+  take()
+  at(31 * MIN)
+  assert.deepEqual(take(), ['reminder service_down docker @'])
+  assert.equal(snoozeAlert(999_999, clock), null)
+})
+
+test('an acknowledged Alert that gets worse reminds again', () => {
+  set('gluetun', 'down')
+  at(0)
+  acknowledge(openAlerts()[0].id)
+  take()
+  at(31 * MIN)
+  assert.deepEqual(take(), [])
+  remindAgain('service_down')
+  at(5000)
+  assert.deepEqual(take(), ['reminder service_down gluetun @'])
 })

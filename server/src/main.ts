@@ -1,4 +1,4 @@
-import { evaluate } from './alerts.ts'
+import { evaluate, remindAgain } from './alerts.ts'
 import { ENV } from './config.ts'
 import { db, getSettings, kvSet, prune } from './db.ts'
 import { discordDownSince, startDiscord, stopDiscord, sendReport } from './discord.ts'
@@ -32,7 +32,7 @@ const jobs = [
   every(() => iv().funnelMinutes * 60_000, checkExposure, 'Funnel check', 0),
   every(() => 10 * 60_000, () => checkDueSources(), 'update checks', 30_000),
   every(() => 10 * 60_000, () => sampleVolumes(), 'volume sampling', 15_000),
-  every(() => iv().smartHours * 3_600_000, refreshSmart, 'drive health', 5000),
+  every(() => iv().smartHours * 3_600_000, async () => void ((await refreshSmart()) && remindAgain('drive_health')), 'drive health', 5000),
   every(() => 30_000, pollMedia, 'media requests', 4000),
   every(() => 30_000, checkUsage, 'server use', 1000),
   every(() => 5000, () => evaluate(), 'alert evaluation', 20_000),
@@ -40,8 +40,9 @@ const jobs = [
     () => 60_000,
     async () => {
       for (const kind of dueReports()) {
+        // A failure throws, and the Report stays due for the next try.
+        if (!(await sendReport(kind, true))) log.warn(`The ${kind} Report was due but Discord is not set up`)
         markSent(kind)
-        if (!(await sendReport(kind))) log.warn(`The ${kind} Report was due but Discord is not set up`)
       }
     },
     'reports',

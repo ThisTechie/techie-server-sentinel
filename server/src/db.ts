@@ -32,7 +32,13 @@ CREATE TABLE IF NOT EXISTS alert_outbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT, alert_id INTEGER NOT NULL, type TEXT NOT NULL,
   mention INTEGER NOT NULL, queued_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS subject_snoozes (
+  rule TEXT NOT NULL, subject_key TEXT NOT NULL, subject TEXT NOT NULL, until INTEGER NOT NULL,
+  PRIMARY KEY (rule, subject_key)
+);
 CREATE TABLE IF NOT EXISTS snoozes (rule TEXT PRIMARY KEY, until INTEGER NOT NULL);
+INSERT OR IGNORE INTO subject_snoozes SELECT rule, '', '', until FROM snoozes;
+DROP TABLE snoozes;
 CREATE TABLE IF NOT EXISTS update_snapshots (ts INTEGER NOT NULL, source TEXT NOT NULL, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS volume_samples (mount TEXT NOT NULL, ts INTEGER NOT NULL, free_bytes INTEGER NOT NULL, total_bytes INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS volume_samples_mount_ts ON volume_samples (mount, ts);
@@ -155,6 +161,6 @@ export function prune(now = Date.now()): void {
   db.prepare('DELETE FROM volume_samples WHERE ts < ?').run(now - 90 * day)
   db.prepare('DELETE FROM media_requests WHERE closed_at IS NOT NULL AND closed_at < ?').run(now - 365 * day)
   db.prepare('DELETE FROM alert_outbox WHERE queued_at < ?').run(now - 7 * day)
-  db.prepare('DELETE FROM snoozes WHERE until < ?').run(now)
+  db.prepare('DELETE FROM subject_snoozes WHERE until < ?').run(now)
   db.prepare('DELETE FROM metric_minutes WHERE ts < ?').run(Math.floor((now - 8 * day) / 1000))
 }

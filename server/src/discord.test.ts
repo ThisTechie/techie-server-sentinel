@@ -22,7 +22,7 @@ const settle = async () => {
 let logins = 0
 let failures = 2
 const clients: Client[] = []
-const posts: { content?: string; nonce?: string; embeds: { data: { title?: string; description?: string } }[] }[] = []
+const posts: { content?: string; components?: { components: { data: { custom_id?: string } }[] }[]; nonce?: string; embeds: { data: { title?: string; description?: string } }[] }[] = []
 let postFails = false
 mock.method(Client.prototype, 'destroy', async () => {})
 mock.method(Client.prototype, 'login', async function (this: Client) {
@@ -75,6 +75,7 @@ test('failed logins are retried with a new client, and waiting Alerts are then s
   assert.equal(posts[0].content, '<@22222>')
   assert.match(posts[0].embeds[0].data.title!, /^Critical · Watched Service Down/)
   assert.equal(openAlerts()[0].discord_message_id, '1')
+  assert.equal(posts[0].components![0].components[1].data.custom_id, `snooze:${openAlerts()[0].id}:1`)
 })
 
 test('a post that fails is tried again', async () => {

@@ -28,6 +28,7 @@ export interface DockerInspect {
 
 export interface DockerImage {
   Id: string
+  Created?: string
   RepoDigests: string[] | null
   RepoTags: string[] | null
   Config?: { Labels?: Record<string, string> | null }
