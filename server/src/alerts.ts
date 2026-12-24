@@ -3,6 +3,7 @@ import { RULES } from './config.ts'
 import { db, getSettings } from './db.ts'
 import { exposureState } from './exposure.ts'
 import { latest, netdataOk, ring } from './live.ts'
+import { mediaHits } from './media.ts'
 import { dim } from './netdata.ts'
 import { SERVICES, state as serviceState, vpn } from './services.ts'
 import { smartView, volumesView } from './storage.ts'
@@ -148,6 +149,7 @@ function evaluators(): Record<string, Evaluator> {
       return ex.exposures.filter((e) => !e.approved).map((e) => ({ subjectKey: e.address, subject: `:${e.address}`, value: `Publishes ${e.serves}` }))
     },
     netdata_down: () => (ring.length === 0 && process.uptime() < 60 ? null : netdataOk() ? [] : [{ subjectKey: 'netdata', subject: 'Netdata', value: 'No metrics' }]),
+    ...Object.fromEntries(RULES.filter((r) => r.id.startsWith('request_')).map((r) => [r.id, () => mediaHits(r.id)])),
   }
 }
 

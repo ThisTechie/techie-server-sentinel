@@ -4,6 +4,9 @@ import type {
   History,
   HistoryRange,
   LiveSample,
+  MediaQuality,
+  MediaRequester,
+  MediaView,
   Settings,
   SettingsPayload,
   Snapshot,
@@ -23,6 +26,8 @@ export const RANGE_SECONDS: Record<Range, number> = { '15m': 900, '1h': 3600, '6
 // ---------- requests ----------
 
 export class ApiError extends Error {}
+/** The chosen quality is Too big; the message says how big. */
+export class NeedsConfirmation extends ApiError {}
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const r = await fetch(path, {
@@ -30,7 +35,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  const data = (await r.json().catch(() => ({}))) as T & { error?: string }
+  const data = (await r.json().catch(() => ({}))) as T & { error?: string; needsConfirmation?: boolean }
+  if (data.needsConfirmation) throw new NeedsConfirmation(data.error ?? 'Too big')
   if (!r.ok) throw new ApiError(data.error ?? `HTTP ${r.status}`)
   return data
 }
@@ -43,6 +49,10 @@ export const api = {
   saveSettings: (s: Settings) => call<SettingsPayload>('PUT', '/api/settings', s).then((p) => (refreshState(), p)),
   reportNow: (kind: 'daily' | 'weekly') => call<{ sent: boolean }>('POST', `/api/reports/${kind}`),
   checkUpdates: () => call('POST', '/api/updates/check'),
+  media: () => call<MediaView>('GET', '/api/media'),
+  decide: (id: number, choice: MediaQuality | 'deny', opts: { reason?: string; confirmed?: boolean } = {}) => call('POST', `/api/media/requests/${id}/decide`, { choice, ...opts }),
+  requesters: () => call<MediaRequester[]>('GET', '/api/media/requesters'),
+  testMessage: (discordId: string) => call<{ result: 'sent' | 'refused' | 'offline' }>('POST', '/api/media/test-message', { discordId }),
   history: (range: Range) => call<History>('GET', `/api/history?range=${range}`),
 }
 

@@ -4,13 +4,14 @@ import path from 'node:path'
 import { acknowledge, snooze, unsnooze } from './alerts.ts'
 import { ENV, RULE_INFO } from './config.ts'
 import { getSettings, kvGet, saveSettings } from './db.ts'
-import { discordChannels, discordGuilds, sendReport } from './discord.ts'
+import { discordChannels, discordGuilds, sendReport, sendTestMessage } from './discord.ts'
 import { exposureState } from './exposure.ts'
 import { history, RANGE_SECONDS } from './history.ts'
 import { onSample, ring } from './live.ts'
 import { buildReport, type ReportKind } from './reports.ts'
 import { snapshot } from './snapshot.ts'
-import type { HistoryRange, Settings, SettingsPayload } from './types.ts'
+import { DecisionError, decide, mediaConfigured, mediaView, NeedsConfirmation, PROFILES, requestersView } from './media.ts'
+import type { HistoryRange, MediaQuality, Settings, SettingsPayload } from './types.ts'
 import { checkDueSources } from './updates.ts'
 import { errMsg, log } from './util.ts'
 
@@ -40,7 +41,7 @@ const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'X-Frame-Options': 'DENY',
-  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://image.tmdb.org; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
 }
 
 function send(res: http.ServerResponse, status: number, body: unknown): void {
@@ -90,6 +91,7 @@ function settingsPayload(): SettingsPayload {
     rules: RULE_INFO,
     discordGuilds: discordGuilds(),
     discordChannels: discordChannels(s.discord.guildId),
+    mediaConfigured: mediaConfigured(),
     access: {
       address: `https://${ENV.tailnetName}:${ENV.dashboardPort}`,
       login: ENV.operatorLogin,
@@ -116,6 +118,13 @@ function validateSettings(s: Settings): void {
   if (![0, 15, 30, 60].includes(s.reminderMinutes)) bad('reminder interval')
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.reports?.dailyTime ?? '')) bad('report time')
   for (const v of Object.values(s.discord ?? {})) if (typeof v !== 'string' || (v && !/^\d{5,25}$/.test(v))) bad('Discord ID')
+  if (s.presence !== undefined && !['media', 'all', 'off'].includes(s.presence)) bad('bot presence')
+  const m = s.media
+  if (m) {
+    if (typeof m.approvals !== 'boolean' || typeof m.messages !== 'boolean') bad('media switches')
+    if (!isNum(m.heavyPct, 1, 1000) || !isNum(m.tooBigPct, 1, 1000) || m.heavyPct > m.tooBigPct) bad('size limits: Heavy must not be above Too big')
+    for (const [k, v] of Object.entries(m.requesters ?? {})) if (!/^\d{1,10}$/.test(k) || typeof v !== 'string' || (v && !/^\d{17,20}$/.test(v))) bad('Requester Discord ID')
+  }
   for (const e of s.approvedExposures ?? []) if (typeof e !== 'string' || !/^\d{1,5}\/[\w\-./]*$/.test(e)) bad(`approved exposure ${e}`)
   const iv = s.intervals
   if (iv) {
@@ -187,6 +196,32 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     const kind = m[1] as ReportKind
     const sent = await sendReport(kind).catch(() => false)
     return send(res, 200, { sent, report: buildReport(kind) })
+  }
+  if (route === 'GET /api/media') return send(res, 200, await mediaView())
+  if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/media\/requests\/(\d+)\/decide$/))) {
+    const b = await readJson<{ choice: MediaQuality | 'deny'; reason?: string; confirmed?: boolean }>(req)
+    if (b.choice !== 'deny' && !Object.hasOwn(PROFILES, b.choice)) throw new HttpError(400, 'Invalid choice')
+    if (b.reason !== undefined && typeof b.reason !== 'string') throw new HttpError(400, 'Invalid reason')
+    try {
+      await decide(Number(m[1]), b.choice, { reason: b.reason, confirmed: b.confirmed === true })
+    } catch (e) {
+      if (e instanceof NeedsConfirmation) return send(res, 409, { error: e.message, needsConfirmation: true })
+      if (e instanceof DecisionError) throw new HttpError(409, e.message)
+      throw e
+    }
+    return send(res, 200, { ok: true })
+  }
+  if (route === 'GET /api/media/requesters') {
+    try {
+      return send(res, 200, mediaConfigured() ? await requestersView() : [])
+    } catch (e) {
+      throw new HttpError(502, `Seerr could not be read: ${errMsg(e)}`)
+    }
+  }
+  if (route === 'POST /api/media/test-message') {
+    const b = await readJson<{ discordId: string }>(req)
+    if (typeof b.discordId !== 'string' || !/^\d{17,20}$/.test(b.discordId)) throw new HttpError(400, 'Enter a Discord user ID first')
+    return send(res, 200, { result: await sendTestMessage(b.discordId) })
   }
   if (route === 'POST /api/updates/check') {
     void checkDueSources(true)

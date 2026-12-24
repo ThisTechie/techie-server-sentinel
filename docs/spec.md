@@ -1,6 +1,6 @@
 # Techie Server Sentinel — Specification
 
-Status: agreed design, pre-implementation (December 2026).
+Status: built (December 2026). §16 (media requests) is live; a real approval and real Discord messages have not been tried yet.
 Vocabulary follows [CONTEXT.md](../CONTEXT.md); decisions are recorded in [docs/adr](adr/). Where this spec and an ADR disagree, the ADR wins and this spec should be fixed.
 
 ## 1. Purpose
@@ -11,13 +11,14 @@ Sentinel watches one Host (a Dell OptiPlex 3000 mini PC running Ubuntu) and tell
 - the Status of every Watched Service;
 - Volume free space and the Network Mount's connectivity;
 - Pending Updates, Security Updates and Reboot Required;
-- any Public Exposure the Operator has not approved.
+- any Public Exposure the Operator has not approved;
+- Requests made in Seerr, from asking to watching (§16).
 
 It reports through a tailnet-only web **Dashboard** and its own **Discord bot** in the Operator's dedicated Guild.
 
 ### Non-goals
 
-- **No remediation.** Sentinel never restarts services, applies updates or changes configuration on the Host (ADR-0003). It may gain opt-in actions later.
+- **No remediation.** Sentinel never restarts services, applies updates or changes configuration on the Host (ADR-0003). Its only write action is approving or denying Requests in Seerr (ADR-0006).
 - **No collection of its own metrics.** Netdata is the metrics source (ADR-0001).
 - **No multi-host or multi-user support.** There is one Host and one Operator.
 - **No free-space monitoring of the Synology.** Only its connectivity is watched.
@@ -178,13 +179,26 @@ Names, device ids and paths must match a strict pattern before they are placed i
 ## 9. Discord bot
 
 - **Guild:** the Operator's dedicated Guild.
-- **Who can use it:** commands and button presses are accepted only from the configured Operator Discord user ID. Everyone else is ignored.
+- **Who can use it:** commands and button presses are accepted only from the configured Operator Discord user ID. Everyone else is ignored. Requesters only receive direct messages (§16).
 
 | Channel | Content |
 |---|---|
 | #alerts | One message per Alert: Severity, rule, detail, and a link to the Dashboard. Each has **Acknowledge** and **Snooze** buttons (1 h, 4 h, 24 h). Resolved Alerts are posted as replies. |
 | #reports | A daily Report at 09:00 and a weekly Report on Mondays |
 | #status | The **Status Board**: a single message, edited in place every minute, showing every Service Group and Watched Service |
+
+**Media Board.** Optional, and off until a channel is picked in Settings, Media requests. It is one message in any Guild Sentinel is in, normally the one shared with Requesters. It uses the Service Checks in §4 and the Funnel state in §7, and never shows Check Result details, which can hold addresses.
+
+| Section | Depends on | Down when | Degraded when |
+|---|---|---|---|
+| Watching on Jellyfin | Jellyfin, the Synology, Tailscale and Funnel | any of them is Down, or Funnel no longer publishes Jellyfin | any is Degraded |
+| Requesting on Seerr | Seerr, Tailscale and Funnel; then Radarr, Sonarr, Prowlarr, FlareSolverr, gluetun, qBittorrent and the Synology | Seerr or Tailscale is Down, or Funnel no longer publishes Seerr | anything behind Seerr is Down or Degraded, because requests still go in but new titles are delayed |
+
+- Overall it is Down when watching is Down, and Degraded for any other problem.
+- It is edited every minute, and about 2 s after a Status changes. The time of the last check shows readers when the Host itself is offline.
+- A failed edit is retried and never posts a second message. Picking another channel, or Off, deletes the old one.
+
+**Presence.** The bot shows Online when Up, Idle when Degraded or Unknown, and Do Not Disturb when Down, with a short status line. It follows the Media Board's overall Status by default, or the worst Status of every Watched Service, or stays Online. If the Host is offline, Discord shows the bot as offline.
 
 **Report contents.** Each section can be toggled in Settings: Service uptime, Alerts raised, resource peaks, Storage and Fill Forecasts, and Pending Updates.
 
@@ -258,7 +272,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | SMART | 1 h |
 | apt | 6 h |
 | Other Update Sources | 24 h |
-| Status Board edit | 60 s |
+| Status Board and Media Board edit | 60 s |
 
 All intervals are configurable in Settings.
 
@@ -283,3 +297,137 @@ Resolved:
 
 - Identifying the Dell "Other" sensors: [future/sensor-labelling.md](future/sensor-labelling.md).
 - Opt-in remediation actions (ADR-0003).
+
+## 16. Media requests
+
+Sentinel follows each Request from Seerr to Jellyfin. The Operator decides Requests and hears about problems; each Requester follows their own Request by direct message.
+
+### Sources
+
+| Source | Read for | Written |
+|---|---|---|
+| Seerr | Requests, Requesters, Failed Requests, posters | Quality, approve, deny (ADR-0006) |
+| Radarr, Sonarr | Quality profiles, release and air dates, runtimes, sizes of existing files, download queue, copies to the Synology | Never |
+| qBittorrent | Every torrent: progress, speed, time left, state | Never |
+| Jellyfin | Whether the movie or episodes can be watched | Never |
+
+Sentinel polls these on the Host. A source that cannot be reached leaves Requests at their last known stage and never makes one Failed, Stalled or Blocked; the source's own Watched Service Alert covers it.
+
+### Stages
+
+| Tracker shows | Meaning |
+|---|---|
+| Pending | Awaiting the Operator's decision |
+| Approved | Handed to Radarr or Sonarr; still looking for a copy |
+| Waiting for release | Approved, but nothing requested is out yet |
+| Queued | In qBittorrent, not downloading yet |
+| Downloading | Downloading in qBittorrent, with progress |
+| Transferring | Downloaded; being copied to the Synology, or copied and not yet in Jellyfin |
+| Ready | Everything requested that has been released can be watched in Jellyfin |
+| Denied | Denied by the Operator, with the reason if one was given |
+| Removed | Deleted from Seerr before it was Ready |
+
+**Shows.** A Request has one Tracker and one Ready Notice however many seasons it covers. Episodes can be at different stages, so the Tracker shows the busiest stage plus a count, such as "Downloading: 4 of 10 episodes in Jellyfin". Once Ready, a season still airing keeps updating the Tracker silently until its last episode is in Jellyfin.
+
+**Matching with Jellyfin.** A movie matches by TMDB id or file name, an episode by its number or file name. File names matter because Jellyfin files some episodes under the wrong season when a release name leaves the season out.
+
+### Problems
+
+Each is an Alert Rule (§8) of Severity Warning, posted to #alerts with links to the title in Seerr, Radarr or Sonarr. Every wait is configurable.
+
+| Rule | Condition | Default wait |
+|---|---|---|
+| Request Failed | Seerr could not hand it to Radarr or Sonarr | none |
+| Request Stalled | The movie, or any aired episode requested, is released but has not reached qBittorrent, or the title is not in Radarr or Sonarr at all | 6 h after approval or release, whichever is later |
+| Request Blocked: no progress | A download has not advanced | 12 h |
+| Request Blocked: download error | qBittorrent reports an error | 10 min |
+| Request Blocked: transfer | Radarr or Sonarr cannot copy it to the Synology | 30 min |
+| Request Blocked: not in Jellyfin | On the Synology but not in Jellyfin | 2 h |
+
+Requesters never see the technical cause. Their Tracker says "still looking for a copy" (Stalled), "delayed" (Failed) or "taking longer than usual" (Blocked). A torrent with no active peers is labelled "No peers", not qBittorrent's "stalled".
+
+### Deciding a Request
+
+Each new Pending Request is posted to **#requests** in the Operator's Guild, mentioning the Operator, with the poster, title, year, seasons, Requester and Size Summary. The Media page shows the same details and choices.
+
+| Button | Radarr and Sonarr profile |
+|---|---|
+| Approve 1080p (highlighted) | `HD-1080p` |
+| Approve 4K | `Ultra-HD` |
+| Approve Any | `Any` (up to 4K in Radarr, up to 1080p in Sonarr) |
+| Deny | none; asks for an optional reason first |
+
+- The 1080p and 4K buttons carry their estimated size, such as "Approve 1080p · 385 GB".
+- Every Approve is one tap, unless that quality is Too big; then Sentinel asks the Operator to confirm. `Any` has no estimate of its own, so it asks when 1080p is Too big.
+- Profiles are matched by name. If one is missing, its button is disabled.
+- Approving sets the quality in Seerr, then approves. If setting the quality fails, Sentinel does not approve, and says why. The update must repeat the Request's server, folder, tags, language profile and seasons, because Seerr overwrites them.
+- After a decision made anywhere (Discord, the Dashboard or Seerr), the buttons are replaced by the outcome.
+- The deny reason is kept by Sentinel, since Seerr has nowhere to store it.
+
+### Size Summary
+
+Shows the Operator how much video a Request holds and whether the Host can take it:
+
+> **264 hours** · 16 seasons · 352 episodes · about 45 min each
+> 🔴 **Too big:** about 385 GB in 1080p, 320 GB free
+
+A movie shows its runtime in place of the first line.
+
+- **Hours:** aired episodes requested × the show's typical runtime, so approximate. Unaired episodes are noted ("+4 still to air") but not counted.
+- **Size:** hours × the average GB per hour of the Operator's existing files, kept separately for movies and shows and for 1080p and 4K, and recalculated daily. With fewer than 5 files to go on, the starting figures below are used.
+- **Free space:** what is free on the disk holding the staging directory, less what unfinished torrents still need. Space on the Synology is not checked.
+- **Rating:** the 1080p size as a share of that free space. Light is under 25%, Heavy is 25% to 75%, Too big is over 75%. Both limits are configurable.
+- **Unknown runtime:** shows the episode count and "length unknown", with no size or rating.
+
+The rating is cautious: it assumes the whole Request is on the disk at once, though files are normally cleared as they are copied to the Synology.
+
+| Starting figures (measured December 2026) | 1080p | 4K |
+|---|---|---|
+| Shows | 1.5 GB/h (1,688 files) | 8.7 GB/h (20 files) |
+| Movies | 4.3 GB/h (10 files) | 11 GB/h (9 files) |
+
+### Messages to Requesters
+
+- The **Request Tracker** is sent when the Request is first seen, then edited in place when the stage changes, and at most once a minute for progress.
+- While downloading, the Request Tracker shows a rounded time left. For one torrent it is qBittorrent's estimate; for several it is all the data left divided by their combined speed. If any has no peers or an error, it says it can't tell yet. It covers the download only, not the copy to the Synology or Jellyfin's scan.
+- While transferring, it says whether the copy is waiting, under way, or done and waiting for Jellyfin. A movie shows a percentage: what Radarr has written, from its open files in `/proc`, less what is still waiting in memory, compared with the size of the downloaded file. Sentinel must never check the size of the file on the Synology itself: over NFS that blocks until all pending writes are sent. A show counts the episodes left to copy.
+- The **Ready Notice** is sent once, when the Request first becomes Ready. Its **Watch in Jellyfin** button opens the movie or show at the public Jellyfin address (`JELLYFIN_LINK`).
+- Requests that Seerr approves automatically start at Approved.
+- Someone with no linked Discord ID, or who can't be messaged, gets nothing; the Operator can still decide their Requests. "Can't be messaged" is shown beside their name in Settings.
+
+### Requests that already exist
+
+- Requests already decided when the feature is first turned on appear on the Media page only: no Alerts, Trackers or Ready Notices.
+- Requests still Pending at that point are posted to #requests and handled as new.
+- Linking someone's Discord ID later starts messages from their next Request.
+
+### Dashboard
+
+**Media page**, top to bottom:
+1. **Needs your decision:** Pending Requests, with the choices above.
+2. **Problems:** Failed, Stalled and Blocked Requests, with the cause, age and a link.
+3. **qBittorrent:** every torrent, including those not from a Request; Request torrents also show the title and Requester. View-only, refreshed every few seconds while open.
+4. **In progress:** all other approved Requests that are not Ready, with their stage.
+
+**Settings, Media requests:**
+- Separate switches for posting approvals to Discord and for messaging Requesters.
+- The #requests channel.
+- The wait for each problem.
+- The Heavy and Too big limits.
+- **Requesters:** every Seerr user, loaded automatically, with a Discord ID box and a **Send test message** button.
+
+### Intervals and retention
+
+| Item | Value |
+|---|---|
+| Request, queue and torrent polling | 30 s |
+| Media page torrent refresh, while open | 5 s |
+| Request history, messages and deny reasons | 1 year after the last change; open Requests are kept |
+
+### Setup by the Operator
+
+1. Put the Seerr, Radarr, Sonarr and Jellyfin API keys and the qBittorrent sign-in in `.env`.
+2. Create #requests in the Operator's Guild.
+3. Create a separate Guild for Requesters and invite Sentinel and each of them. Discord bots can reliably message only people they share a Guild with. Sentinel needs no channel permissions there, except View Channel, Send Messages and Embed Links in the Media Board's channel (§9).
+4. Add each Requester's Discord ID in Settings and send a test message.
+5. Optional: change Seerr's default quality from `Any` to `HD-1080p` for movies and shows. Requests that Seerr approves automatically, including the Operator's own, never reach the buttons and use that default.

@@ -1,6 +1,6 @@
 # Techie Server Sentinel
 
-A self-hosted service that watches the health of a single home server — its hardware, the services it runs, and its pending updates — and reports to its Operator through a Tailscale-only Dashboard and a Discord bot.
+A self-hosted service that watches the health of a single home server — its hardware, the services it runs, and its pending updates — and reports to its Operator through a Tailscale-only Dashboard and a Discord bot. It also follows media Requests from asking to watching.
 
 ## Language
 
@@ -76,6 +76,14 @@ _Avoid_: Digest, summary, notification
 The single Discord message Sentinel continuously edits in place to show current Status of every Watched Service and Service Group.
 _Avoid_: Status message, live post
 
+**Media Board**:
+The single Discord message, in a Guild the Operator shares with Requesters, that Sentinel edits in place to tell them whether they can watch on Jellyfin and request on Seerr.
+_Avoid_: Status Board (the Operator's own, covering every Watched Service), status embed
+
+**Presence**:
+Sentinel's own Discord indicator and status line, showing Up, Degraded or Down to everyone who shares a Guild with it.
+_Avoid_: Status (a Watched Service's health), activity
+
 ### Storage
 
 **Volume**:
@@ -116,6 +124,48 @@ _Avoid_: Open port, public service
 **Approved Exposure**:
 A Public Exposure the Operator has explicitly allowed (initially Jellyfin and Seerr). Any Public Exposure not approved raises an Alert.
 _Avoid_: Whitelist, allowlist entry
+
+### Media requests
+
+**Request**:
+One person's ask, made in Seerr, for a movie or for one or more seasons of a show.
+_Avoid_: Order, job, download
+
+**Requester**:
+The person who made a Request, known by their Jellyfin account. Sentinel can message them only once the Operator has linked that account to a Discord user.
+_Avoid_: User, Guest (Techie Downloader's term), member
+
+**Ready**:
+The condition of a Request once everything asked for that has been released can be watched in Jellyfin: the movie, or every aired episode of every requested season. A Ready Request may still gain episodes as they air.
+_Avoid_: Complete (ambiguous between downloaded, copied and watchable), available
+
+**Request Tracker**:
+The single direct message a Requester gets for a Request, edited in place as the Request progresses.
+_Avoid_: Status Board (that shows Watched Services), confirmation, notification
+
+**Ready Notice**:
+The second, separate direct message sent once, when a Request first becomes Ready.
+_Avoid_: Completion message, alert
+
+**Size Summary**:
+The Operator's at-a-glance estimate of a Request: its hours of video, its likely download size, and a rating of Light, Heavy or Too big against the Host's free space.
+_Avoid_: Quota (Seerr's limit on how much a person may request), length
+
+**Failed Request**:
+An approved Request that Seerr could not hand to Radarr or Sonarr.
+_Avoid_: Stalled (a different condition), errored
+
+**Stalled Request**:
+An approved Request with a released movie or aired episode that has not reached qBittorrent within the Operator's chosen number of hours.
+_Avoid_: Failed (a different condition), stuck
+
+**Blocked Request**:
+An approved Request that reached qBittorrent but has stopped moving towards Ready: its download, its copy to the Synology, or its appearance in Jellyfin has made no progress for longer than the Operator allows.
+_Avoid_: Stalled (which means nothing reached qBittorrent; qBittorrent's own "stalled" means a torrent with no active peers)
+
+**Waiting for Release**:
+The condition of an approved Request whose title is not out yet. It is not Failed, Stalled or Blocked.
+_Avoid_: Pending (which means awaiting the Operator's decision)
 
 ### ThisTechie AI
 
