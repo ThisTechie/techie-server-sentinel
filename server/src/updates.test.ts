@@ -8,7 +8,7 @@ const { firstMarked, newerTags, noteSecurity, parseRef } = await import('./updat
 const { howToAll, howToFor } = await import('./howto.ts')
 const { addMediaErrors, recentMediaErrors } = await import('./storage.ts')
 const { buildReport, dueReports, markSent } = await import('./reports.ts')
-const { SERVICES } = await import('./services.ts')
+const { shownServices } = await import('./services.ts')
 const { getSettings, kvSet, recordCheck, saveSettings } = await import('./db.ts')
 
 test('newer image tags have the same shape, and the highest comes first', () => {
@@ -68,7 +68,7 @@ test('a Report says which services were not checked', () => {
   recordCheck('plex', Date.now(), 'up', '')
   recordCheck('jellyfin', Date.now(), 'down', '')
   const l = uptime()
-  assert.equal(l[0], `1 of ${SERVICES.length} services at 100%.`)
+  assert.equal(l[0], `1 of ${shownServices().length} services at 100%.`)
   assert.match(l[1], /^Jellyfin: 0\.00%/)
   assert.match(l[2], /^Not checked: .*Sonarr|^Not checked: .*sonarr/)
 })

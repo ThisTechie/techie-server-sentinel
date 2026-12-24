@@ -15,6 +15,7 @@ process.env.SENTINEL_OPERATOR_LOGIN = 'op@example.com'
 process.env.SENTINEL_TAILNET_NAME = 'host.example.ts.net'
 delete process.env.SENTINEL_DEV
 const { startHttp } = await import('./http.ts')
+const { maintenance } = await import('./maintenance.ts')
 const { parseServeStatus } = await import('./exposure.ts')
 
 // As if the last run had been killed: the socket file is there, but nobody listens.
@@ -82,6 +83,15 @@ test('settings changed elsewhere are not overwritten, and bad values are refused
   assert.equal((await bad({ intervals: { ...first.settings.intervals, smartHours: 0 } })).status, 400)
   assert.equal((await bad({ services: { plex: { group: 'servers', critical: false, alerts: 'some' } } })).status, 400)
   assert.equal((await ask('GET', '/api/settings', VIA)).body.settings.reminderMinutes, 60)
+})
+
+test('Maintenance starts, shows its end, and stops', async () => {
+  const set = (minutes: unknown) => ask('POST', '/api/maintenance', VIA, { minutes })
+  for (const bad of [1, 5000, 'x', undefined]) assert.equal((await set(bad)).status, 400)
+  assert.equal((await set(60)).status, 200)
+  assert.ok(maintenance()!.until > Date.now())
+  assert.equal((await set(0)).status, 200)
+  assert.equal(maintenance(), null)
 })
 
 test('the exposure list recognises the socket as Sentinel', () => {

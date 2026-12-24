@@ -2,7 +2,7 @@
 
 export type Status = 'up' | 'degraded' | 'down' | 'unknown'
 export type Severity = 'Info' | 'Warning' | 'Critical'
-export type ServiceKind = 'systemd' | 'container' | 'tailscale' | 'mount' | 'bot'
+export type ServiceKind = 'systemd' | 'container' | 'tailscale' | 'mount' | 'bot' | 'public'
 
 export interface WatchedService {
   id: string
@@ -161,6 +161,8 @@ export interface Snapshot {
   groups: ServiceGroup[]
   alerts: Alert[]
   snoozes: Snooze[]
+  /** Set while Alert messages are held back for planned work. */
+  maintenance: { startedAt: number; until: number } | null
   volumes: Volume[]
   updates: PendingUpdate[]
   updateSources: UpdateSourceState[]
@@ -281,6 +283,7 @@ export interface Settings {
     serviceSeconds: number
     synologySeconds: number
     synologyTimeoutSeconds: number
+    publicSeconds: number
     aptHours: number
     otherUpdatesHours: number
     funnelMinutes: number

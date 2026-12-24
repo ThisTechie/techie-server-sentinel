@@ -2,6 +2,7 @@
 // Alert raised while Discord is unreachable, or just before a restart, still arrives (docs/spec.md §9).
 import { getAlert, type AlertEvent, type AlertRow } from './alerts.ts'
 import { db } from './db.ts'
+import { maintenance, URGENT } from './maintenance.ts'
 import { errMsg, log } from './util.ts'
 
 export interface Delivery {
@@ -31,11 +32,16 @@ export function enqueue(e: AlertEvent, now = Date.now()): void {
   db.prepare('INSERT INTO alert_outbox (alert_id, type, mention, queued_at) VALUES (?, ?, ?, ?)').run(e.alert.id, e.type, 'mention' in e && e.mention ? 1 : 0, now)
 }
 
+/** Leaves out what is held for Maintenance. An acknowledgement only edits a message, so it is not held. */
+const SENDABLE = `FROM alert_outbox o LEFT JOIN alerts a ON a.id = o.alert_id
+  WHERE (? = 0 OR a.id IS NULL OR o.type = 'acked' OR a.rule IN (${URGENT.map(() => '?').join(', ')}))`
+const args = () => [maintenance() ? 1 : 0, ...URGENT]
+
 export function oldestQueued(): number | null {
-  return (db.prepare('SELECT MIN(queued_at) t FROM alert_outbox').get() as { t: number | null }).t
+  return (db.prepare(`SELECT MIN(o.queued_at) t ${SENDABLE}`).get(...args()) as { t: number | null }).t
 }
 
-const next = () => db.prepare('SELECT * FROM alert_outbox ORDER BY id LIMIT 1').get() as unknown as Row | undefined
+const next = () => db.prepare(`SELECT o.* ${SENDABLE} ORDER BY o.id LIMIT 1`).get(...args()) as unknown as Row | undefined
 const remove = (id: number) => db.prepare('DELETE FROM alert_outbox WHERE id = ?').run(id)
 
 /** Why messages are waiting, so that each reason is logged once. */

@@ -63,6 +63,8 @@ export const ENV = {
   seerrLink: env('SEERR_LINK', `http://${env('SENTINEL_TAILNET_NAME', 'localhost')}:5055`),
   radarrLink: env('RADARR_LINK', `http://${env('SENTINEL_TAILNET_NAME', 'localhost')}:7878`),
   sonarrLink: env('SONARR_LINK', `http://${env('SENTINEL_TAILNET_NAME', 'localhost')}:8989`),
+  /** Asked for the Host's public address, because the Host's own DNS gives the tailnet one. */
+  publicDns: env('SENTINEL_PUBLIC_DNS', '1.1.1.1'),
   ipEchoUrl: env('SENTINEL_IP_ECHO_URL', 'https://api.ipify.org'),
 }
 
@@ -81,7 +83,7 @@ export const RULES: (RuleInfo & Omit<RuleSetting, 'id' | 'enabled' | 'mention'>)
   { id: 'swap_used', name: 'Swap used', condition: 'above {t}%', unit: '%', severity: 'Warning', threshold: 50, holdSeconds: 600 },
   { id: 'service_down', name: 'Watched Service Down', condition: '{t} failed checks in a row (Critical for Critical Services)', unit: 'checks', severity: 'Warning', threshold: 3, holdSeconds: 0 },
   { id: 'service_degraded', name: 'Watched Service Degraded', condition: 'Degraded, except ThisTechie AI', unit: null, severity: 'Info', threshold: null, holdSeconds: 600 },
-  { id: 'service_unknown', name: 'Watched Service Unknown', condition: 'cannot be checked, except containers while Docker is Down', unit: null, severity: 'Warning', threshold: null, holdSeconds: 600 },
+  { id: 'service_unknown', name: 'Watched Service Unknown', condition: 'cannot be checked, unless something it depends on is Down', unit: null, severity: 'Warning', threshold: null, holdSeconds: 600 },
   { id: 'vpn_leak', name: 'gluetun IP leak', condition: 'VPN exit IP matches home IP', unit: null, severity: 'Critical', threshold: null, holdSeconds: 0 },
   { id: 'volume_space', name: 'Volume free space', condition: "below the Volume's thresholds", unit: null, severity: 'Warning', threshold: null, holdSeconds: 300 },
   { id: 'fill_forecast', name: 'Fill Forecast', condition: "full within the Volume's forecast days", unit: null, severity: 'Warning', threshold: null, holdSeconds: 0 },
@@ -129,6 +131,9 @@ export const DEFAULT_SETTINGS: Settings = {
   services: {
     tailscale: { group: 'network', critical: false, alerts: 'all' },
     funnel: { group: 'network', critical: false, alerts: 'all' },
+    'jellyfin-public': { group: 'network', critical: false, alerts: 'all' },
+    'seerr-public': { group: 'network', critical: false, alerts: 'all' },
+    'downloader-public': { group: 'network', critical: false, alerts: 'all' },
     gluetun: { group: 'media', critical: true, alerts: 'all' },
     qbittorrent: { group: 'media', critical: false, alerts: 'all' },
     prowlarr: { group: 'media', critical: false, alerts: 'all' },
@@ -168,6 +173,7 @@ export const DEFAULT_SETTINGS: Settings = {
     serviceSeconds: 60,
     synologySeconds: 60,
     synologyTimeoutSeconds: 5,
+    publicSeconds: 120,
     aptHours: 6,
     otherUpdatesHours: 24,
     funnelMinutes: 5,

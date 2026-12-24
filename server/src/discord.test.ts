@@ -10,6 +10,7 @@ process.env.DISCORD_TOKEN = 'not-a-real-token'
 const { getSettings, saveSettings } = await import('./db.ts')
 const { evaluate, openAlerts } = await import('./alerts.ts')
 const { state } = await import('./services.ts')
+const { endMaintenance, pendingSummary, startMaintenance } = await import('./maintenance.ts')
 const { oldestQueued } = await import('./outbox.ts')
 const { RULES } = await import('./config.ts')
 const { discordDownSince, discordStatus, ruleChoices, startDiscord, stopDiscord } = await import('./discord.ts')
@@ -103,6 +104,22 @@ test('a session Discord ends for good is replaced', async () => {
   // The replaced client no longer counts.
   clients.at(-2)!.emit(Events.ShardDisconnect, { code: 4004, reason: '', wasClean: true } as never, 0)
   assert.equal(discordStatus().connected, true)
+})
+
+test('Maintenance holds Alerts, then sends the summary before what is still Firing', async () => {
+  const n = posts.length
+  startMaintenance(60)
+  state.set('gluetun', { status: 'down', detail: 'Container exited', lastCheck: 0, downStreak: 3, since: 0 })
+  evaluate()
+  mock.timers.tick(15_000)
+  await settle()
+  assert.equal(posts.length, n)
+  endMaintenance()
+  await settle()
+  assert.deepEqual(posts.slice(n).map((p) => p.embeds[0].data.title), ['Maintenance ended', 'Critical · Watched Service Down'])
+  assert.match(posts.at(-1)!.embeds[0].data.description!, /Held back during Maintenance/)
+  assert.equal(pendingSummary(), null)
+  assert.ok(posts.every((p) => !p.nonce || p.nonce.length <= 25))
 })
 
 test('every Alert Rule can be found for /snooze', () => {

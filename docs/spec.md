@@ -79,6 +79,7 @@ A Service Group shows the worst Status of its members, ranked Down, then Degrade
 |---|---|---|
 | Network | Tailscale | `tailscale status`: backend Running, Host online |
 | Network | Funnel | Funnel configuration compared with the list of Approved Exposures (§7) |
+| Network | Jellyfin, Seerr and Techie Downloader, public address | A request from the internet. The Host's name is looked up in public DNS (`SENTINEL_PUBLIC_DNS`, default 1.1.1.1) and the request goes to that address, so it comes back in through Funnel like a visitor's. Degraded if the certificate expires within 7 days. Watched only while the exposure is approved (§7), and Unknown while the service itself is Down or Tailscale is not Up. |
 | Media stack | gluetun (**Critical Service**) | Container running and healthy. Its VPN exit IP, read from gluetun's control API, must differ from the home IP. The home IP is detected each check by asking a public IP-echo service from outside the VPN; if that lookup fails, the leak check is Unknown. |
 | Media stack | qbittorrent | Container running and healthy. Traffic goes through gluetun. |
 | Media stack | prowlarr, flaresolverr, sonarr, radarr, bazarr, seerr, deunhealth | Container running and healthy (if a healthcheck is defined). Degraded if it restarted 3 or more times in 1 h. |
@@ -143,6 +144,13 @@ Names, device ids and paths must match a strict pattern before they are placed i
 - The Operator can **Acknowledge** an Alert. It stays Firing, but reminders stop.
 - The Operator can **Snooze** what one Alert is about, such as one service, or a whole Alert Rule, until a chosen time. While Snoozed, it fires no new Alerts and sends no reminders. The buttons in Discord snooze only what the Alert is about, `/snooze` a whole rule, and the Dashboard offers both.
 
+**Maintenance.** For planned work, the Operator starts Maintenance on the Alerts page or with `/maintenance`, for 5 minutes to 24 hours.
+- Alerts are still raised, resolved and recorded, but their Discord messages are held and no reminders are sent.
+- *gluetun IP leak*, *Unapproved Public Exposure* and *Drive health* are never held.
+- When it ends, one message lists what came and went and what is still Firing. Alerts still Firing are then sent as usual.
+- The Status Board and the Media Board say that work is under way, and until when.
+- It survives a restart of Sentinel. The dead-man's switch is not affected, so it still reports if the Host is off for longer than its grace time.
+
 **Reminders.** A Critical Alert that hasn't been acknowledged is re-posted every 30 minutes. The interval is configurable: 15, 30 or 60 minutes, or off.
 
 **Mention Policy.**
@@ -165,7 +173,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | Swap used | above 50% | Warning | 10 min |
 | Watched Service Down | 3 failed checks in a row | Warning (Critical for Critical Services) | — |
 | Watched Service Degraded | Degraded (except ThisTechie AI) | Info | 10 min |
-| Watched Service Unknown | cannot be checked (except ThisTechie AI, a Network Mount that is not set up, and containers while Docker is Down) | Warning | 10 min |
+| Watched Service Unknown | cannot be checked (except ThisTechie AI, a Network Mount that is not set up, containers while Docker is Down, and public addresses while the service behind them or Tailscale has a problem) | Warning | 10 min |
 | gluetun IP leak | VPN exit IP matches home IP | Critical | immediate |
 | Volume free space | below the Volume's thresholds | Warning or Critical, per threshold | 5 min |
 | Fill Forecast | full within 3 days | Warning | — |
@@ -194,8 +202,8 @@ Names, device ids and paths must match a strict pattern before they are placed i
 
 | Section | Depends on | Down when | Degraded when |
 |---|---|---|---|
-| Watching on Jellyfin | Jellyfin, the Synology, Tailscale and Funnel | any of them is Down, or Funnel no longer publishes Jellyfin | any is Degraded |
-| Requesting on Seerr | Seerr, Tailscale and Funnel; then Radarr, Sonarr, Prowlarr, FlareSolverr, gluetun, qBittorrent and the Synology | Seerr or Tailscale is Down, or Funnel no longer publishes Seerr | anything behind Seerr is Down or Degraded, because requests still go in but new titles are delayed |
+| Watching on Jellyfin | Jellyfin, the Synology, Tailscale and Funnel | any of them is Down, Funnel no longer publishes Jellyfin, or its public address has failed 3 checks in a row | any is Degraded |
+| Requesting on Seerr | Seerr, Tailscale and Funnel; then Radarr, Sonarr, Prowlarr, FlareSolverr, gluetun, qBittorrent and the Synology | Seerr or Tailscale is Down, Funnel no longer publishes Seerr, or its public address has failed 3 checks in a row | anything behind Seerr is Down or Degraded, because requests still go in but new titles are delayed |
 
 - Overall it is Down when watching is Down, and Degraded for any other problem.
 - It is edited every minute, and about 2 s after a Status changes. The time of the last check shows readers when the Host itself is offline.
@@ -216,6 +224,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | `/alerts` | Lists Firing Alerts |
 | `/ack <alert>` | Acknowledges an Alert |
 | `/snooze <rule> <duration>` | Snoozes a whole Alert Rule, found by typing part of its name |
+| `/maintenance <duration>` | Starts, changes or ends Maintenance (§8) |
 | `/updates` | Lists Pending Updates, highlighting Security Updates |
 
 ## 10. Dashboard
@@ -233,7 +242,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
    - Firing Alerts, an Updates summary, and Host info.
 2. **Metrics:** charts for every metric in §3, with a range picker (15 m, 1 h, 6 h, 24 h, 7 d) and threshold lines drawn from the Alert Rules.
 3. **Services:** every service with its Status, last-check detail, 30-day uptime and a 24-hour status strip.
-4. **Alerts:** Firing and Resolved Alerts, with Acknowledge and Snooze.
+4. **Alerts:** Firing and Resolved Alerts, with Acknowledge, Snooze and Maintenance.
 5. **Updates:** Pending Updates grouped by Update Source, with Security Updates and Reboot Required highlighted. An info button on each shows how to apply it (§6).
 6. **Settings:**
    - Alert rules, Notifications (Mention Policy, reminders, Discord channels and Operator ID), and Reports.
@@ -275,6 +284,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 |---|---|
 | Service Checks | 60 s |
 | Synology connection | 60 s, with a 5 s timeout per step |
+| Public addresses | 2 min |
 | Funnel exposure | 5 min |
 | SMART | 1 h |
 | apt | 6 h |

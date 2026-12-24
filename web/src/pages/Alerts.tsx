@@ -22,6 +22,13 @@ export default function Alerts() {
     <div>
       <h1 className="page">Alerts</h1>
       {error && <div className="banner" role="alert"><strong>Failed.</strong><span>{error}</span></div>}
+      {snap.maintenance && (
+        <div className="banner">
+          <strong>Maintenance until {new Date(snap.maintenance.until).toLocaleString()}.</strong>
+          <span>Alert messages are held back, and one message will sum them up at the end.</span>
+          <button className="btn" onClick={() => act(api.maintenance(0))}>End now</button>
+        </div>
+      )}
       <section className="panel" aria-labelledby="h-firing" style={{ marginBottom: 16 }}>
         <h2 id="h-firing">Firing <span className="aside">{firing.length}</span></h2>
         {firing.length === 0 && <p className="muted">Nothing is firing.</p>}
@@ -82,6 +89,19 @@ export default function Alerts() {
           ))}
         </section>
       )}
+
+      <section className="panel" aria-labelledby="h-maint" style={{ marginBottom: 16 }}>
+        <h2 id="h-maint">Maintenance</h2>
+        <p className="muted">Holds back Alert messages while you work on the Host. An IP leak, an unapproved Public Exposure and Drive health are still sent.</p>
+        <select aria-label="Maintenance length" value="" onChange={(e) => act(api.maintenance(Number(e.target.value)))}>
+          <option value="" disabled>{snap.maintenance ? 'Change the end' : 'Start'}</option>
+          <option value="30">30 minutes from now</option>
+          <option value="60">1 hour from now</option>
+          <option value="120">2 hours from now</option>
+          <option value="240">4 hours from now</option>
+          <option value="480">8 hours from now</option>
+        </select>
+      </section>
 
       <section className="panel table-wrap" aria-labelledby="h-res">
         <h2 id="h-res">Resolved <span className="aside">last 7 days here. Kept for 1 year.</span></h2>

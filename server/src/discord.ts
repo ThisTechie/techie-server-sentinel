@@ -24,11 +24,12 @@ import { db, getSettings, kvGet, kvSet, onSettings } from './db.ts'
 import { onMediaButton, onMediaModal, syncMedia, testPayload, type EditResult, type Messenger, type Payload, type SendResult } from './discordMedia.ts'
 import { exposureState } from './exposure.ts'
 import { ring } from './live.ts'
+import { endMaintenance, maintenance, onMaintenance, pendingSummary, startMaintenance, summarySent, wasHeld } from './maintenance.ts'
 import { mediaLinks, onMedia, setReachable } from './media.ts'
 import { mediaStatus, presenceFor, syncBoard, type BoardPort, type BoardRef, type BoardSection, type MediaStatus } from './mediaBoard.ts'
 import { enqueue, flush, type Delivery, type DeliveryResult } from './outbox.ts'
 import { buildReport, type Report, type ReportKind } from './reports.ts'
-import { onServiceChange, SERVICES, servicesView, state as serviceState } from './services.ts'
+import { onServiceChange, servicesView, shownServices, state as serviceState } from './services.ts'
 import { groupsView } from './snapshot.ts'
 import type { Severity, Status } from './types.ts'
 import { rebootRequiredSince, updatesView } from './updates.ts'
@@ -145,7 +146,8 @@ async function deliverAlert(d: Delivery): Promise<DeliveryResult> {
     const notes: string[] = []
     if (type === 'escalated') notes.push('Escalated.')
     if (type === 'reminder') notes.push(`Reminder: Firing for ${fmtDuration(Date.now() - a.started_at)}, not acknowledged.`)
-    if (Date.now() - d.queuedAt > 60_000) notes.push(`Sent late: Discord could not be reached <t:${Math.floor(d.queuedAt / 1000)}:R>.`)
+    if (wasHeld(a.rule, d.queuedAt)) notes.push('Held back during Maintenance.')
+    else if (Date.now() - d.queuedAt > 60_000) notes.push(`Sent late: Discord could not be reached <t:${Math.floor(d.queuedAt / 1000)}:R>.`)
     if (a.resolved_at !== null) notes.push(`It lasted ${fmtDuration(a.resolved_at - a.started_at)}.`)
     const msg = await post(notes.join(' ') || undefined)
     if (!a.discord_message_id) setDiscordMessage(a.id, msg.id)
@@ -157,13 +159,35 @@ async function deliverAlert(d: Delivery): Promise<DeliveryResult> {
   }
 }
 
-const flushAlerts = () => void flush(deliverAlert).catch((e) => log.error('Sending Alert messages failed:', errMsg(e)))
+let sendingSummary = false
+/** Says what Maintenance held back. It stays pending until Discord has taken it. */
+async function sendSummary(): Promise<void> {
+  const s = pendingSummary()
+  const id = getSettings().discord.alertsChannelId
+  if (!s || sendingSummary) return
+  if (!id) return summarySent()
+  sendingSummary = true
+  try {
+    const embed = new EmbedBuilder().setTitle('Maintenance ended').setDescription(s.text.slice(0, 4000)).setURL(`${DASHBOARD}/alerts`).setColor(0x8e8e93).setTimestamp(s.at)
+    const msg = await (await channel(id))?.send({ embeds: [embed], allowedMentions: { parse: [] }, nonce: `maintenance-${s.at}`.slice(0, 25), enforceNonce: true })
+    if (msg) summarySent()
+  } catch (e) {
+    log.warn('Maintenance message failed:', errMsg(e))
+    if (e instanceof DiscordAPIError && e.status === 400) summarySent()
+  } finally {
+    sendingSummary = false
+  }
+}
+
+const flushAlerts = () => void sendSummary().then(() => flush(deliverAlert)).catch((e) => log.error('Sending Alert messages failed:', errMsg(e)))
 
 // ---------- Status Board and /status ----------
 
 function statusEmbed(): EmbedBuilder {
   const services = new Map(servicesView().map((s) => [s.id, s]))
+  const work = maintenance()
   const e = new EmbedBuilder().setTitle('Status Board').setURL(DASHBOARD).setTimestamp(new Date())
+  if (work) e.setDescription(`Maintenance until <t:${Math.floor(work.until / 1000)}:t>. Alert messages are held back.`)
   const firing = openAlerts()
   const worst: Status = firing.some((a) => a.severity === 'Critical') ? 'down' : firing.some((a) => a.severity === 'Warning') ? 'degraded' : 'up'
   e.setColor(worst === 'down' ? COLOR.Critical : worst === 'degraded' ? COLOR.Warning : COLOR.Resolved)
@@ -211,7 +235,13 @@ function currentMediaStatus(): MediaStatus {
   const ex = exposureState()
   const serves = (name: string) => ex.exposures.some((e) => e.serves === name)
   const published = ex.checkedAt && !ex.error ? { jellyfin: serves('Jellyfin'), seerr: serves('Seerr') } : null
-  return mediaStatus((id) => serviceState.get(id)?.status ?? 'unknown', published)
+  const shown = new Set(shownServices().map((d) => d.id))
+  return mediaStatus((id) => {
+    const s = serviceState.get(id)
+    // One failed request from outside, or none being possible, says nothing about what visitors see.
+    if (id.endsWith('-public')) return shown.has(id) && s?.status === 'down' && s.downStreak >= 3 ? 'down' : 'up'
+    return s?.status ?? 'unknown'
+  }, published)
 }
 
 function mediaBoardEmbed(m: MediaStatus): EmbedBuilder {
@@ -221,9 +251,10 @@ function mediaBoardEmbed(m: MediaStatus): EmbedBuilder {
     inline: true,
   })
   const color: Record<Status, number> = { up: COLOR.Resolved, degraded: COLOR.Warning, down: COLOR.Critical, unknown: 0x8e8e93 }
+  const work = maintenance()
   return new EmbedBuilder()
     .setTitle(`Media server: ${STATUS_WORD[m.status]}`)
-    .setDescription(`Checked <t:${Math.floor(Date.now() / 1000)}:R>. If that is more than a few minutes ago, the whole server may be offline.`)
+    .setDescription(`${work ? `The server is being worked on until about <t:${Math.floor(work.until / 1000)}:t>, so it may go offline.\n` : ''}Checked <t:${Math.floor(Date.now() / 1000)}:R>. If that is more than a few minutes ago, the whole server may be offline.`)
     .setColor(color[m.status])
     .addFields(field('Watching on Jellyfin', m.watching), field('Requesting on Seerr', m.requesting))
 }
@@ -257,7 +288,7 @@ function boardPort(name: string, embed: EmbedBuilder): BoardPort {
 
 let shownPresence = ''
 function updatePresence(m: MediaStatus): void {
-  const p = presenceFor(getSettings().presence, m, SERVICES.map((d) => ({ name: d.name, status: serviceState.get(d.id)?.status ?? 'unknown' })))
+  const p = presenceFor(getSettings().presence, m, shownServices().map((d) => ({ name: d.name, status: serviceState.get(d.id)?.status ?? 'unknown' })))
   const key = JSON.stringify(p)
   if (key === shownPresence || !client?.user) return
   client.user.setPresence({ status: p.status, activities: p.text ? [{ type: ActivityType.Custom, name: 'Status', state: p.text }] : [] })
@@ -321,6 +352,7 @@ export async function sendReport(kind: ReportKind, scheduled = false): Promise<b
 // ---------- commands ----------
 
 const DURATIONS: Record<string, number> = { '1h': 1, '4h': 4, '24h': 24, '7d': 168 }
+const MAINTENANCE: Record<string, number> = { '30 minutes': 30, '1 hour': 60, '2 hours': 120, '4 hours': 240, '8 hours': 480, 'end now': 0 }
 
 function commands() {
   return [
@@ -350,6 +382,16 @@ function commands() {
           .setDescription('For how long')
           .setRequired(true)
           .addChoices(...Object.keys(DURATIONS).map((d) => ({ name: d, value: d }))),
+      ),
+    new SlashCommandBuilder()
+      .setName('maintenance')
+      .setDescription('Hold back Alert messages while you work on the Host')
+      .addStringOption((o) =>
+        o
+          .setName('duration')
+          .setDescription('For how long')
+          .setRequired(true)
+          .addChoices(...Object.keys(MAINTENANCE).map((d) => ({ name: d, value: d }))),
       ),
     new SlashCommandBuilder().setName('updates').setDescription('List Pending Updates, Security Updates first'),
   ].map((c) => c.toJSON())
@@ -397,6 +439,16 @@ async function onCommand(i: ChatInputCommandInteraction): Promise<void> {
       const until = Date.now() + DURATIONS[d] * 3_600_000
       snooze(rule, until)
       return void (await i.reply({ ephemeral: true, content: `Snoozed **${ruleName(rule)}** until <t:${Math.floor(until / 1000)}:f>.` }))
+    }
+    case 'maintenance': {
+      const minutes = MAINTENANCE[i.options.getString('duration', true)]
+      if (minutes) {
+        const m = startMaintenance(minutes)
+        return void (await i.reply({ ephemeral: true, content: `Maintenance until <t:${Math.floor(m.until / 1000)}:f>. Alert messages are held back until then, except a gluetun IP leak, an unapproved Public Exposure or Drive health.` }))
+      }
+      const was = maintenance()
+      endMaintenance()
+      return void (await i.reply({ ephemeral: true, content: was ? 'Maintenance ended.' : 'Maintenance was not on.' }))
     }
     case 'updates': {
       const u = updatesView().updates.sort((a, b) => Number(!!b.security) - Number(!!a.security))
@@ -569,6 +621,10 @@ export async function startDiscord(): Promise<void> {
     if (prev?.status !== next.status) refreshSoon()
   })
   onSettings(() => refreshSoon(500))
+  onMaintenance(() => {
+    refreshSoon(500)
+    flushAlerts()
+  })
   onMedia(() => {
     if (ready) void syncMedia(messenger).catch((e) => log.warn('Request messages failed:', errMsg(e)))
   })

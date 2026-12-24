@@ -58,6 +58,10 @@ _Avoid_: Muted, dismissed
 An Alert Rule, or one subject of it such as a single Watched Service, temporarily prevented from firing new Alerts until a set time.
 _Avoid_: Muted, disabled, paused
 
+**Maintenance**:
+A period the Operator sets for planned work, during which Alerts are recorded but their messages are held back and summed up at the end.
+_Avoid_: Snoozed (which stops Alerts of one rule or subject from firing), downtime, silent mode
+
 **Severity**:
 One of `Info`, `Warning`, `Critical`, assigned per Alert Rule.
 _Avoid_: Priority, level

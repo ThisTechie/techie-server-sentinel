@@ -7,6 +7,7 @@ import { failUrl, healthProblems } from './health.ts'
 import { startHistory } from './history.ts'
 import { startHttp } from './http.ts'
 import { startSampler } from './live.ts'
+import { tickMaintenance } from './maintenance.ts'
 import { pollMedia } from './media.ts'
 import { oldestQueued } from './outbox.ts'
 import { dueReports, markSent } from './reports.ts'
@@ -27,8 +28,10 @@ startHistory()
 const iv = () => getSettings().intervals
 
 const jobs = [
-  every(() => iv().serviceSeconds * 1000, () => runChecks(false), 'service checks', 2000),
-  every(() => iv().synologySeconds * 1000, () => runChecks(true), 'Synology check', 3000),
+  every(() => iv().serviceSeconds * 1000, () => runChecks('normal'), 'service checks', 2000),
+  every(() => iv().synologySeconds * 1000, () => runChecks('synology'), 'Synology check', 3000),
+  // After the Funnel check and the first Service Checks, which it depends on.
+  every(() => iv().publicSeconds * 1000, () => runChecks('public'), 'public address checks', 15_000),
   every(() => iv().funnelMinutes * 60_000, checkExposure, 'Funnel check', 0),
   every(() => 10 * 60_000, () => checkDueSources(), 'update checks', 30_000),
   every(() => 10 * 60_000, () => sampleVolumes(), 'volume sampling', 15_000),
@@ -36,6 +39,7 @@ const jobs = [
   every(() => 30_000, pollMedia, 'media requests', 4000),
   every(() => 30_000, checkUsage, 'server use', 1000),
   every(() => 5000, () => evaluate(), 'alert evaluation', 20_000),
+  every(() => 5000, () => tickMaintenance(), 'maintenance', 21_000),
   every(
     () => 60_000,
     async () => {

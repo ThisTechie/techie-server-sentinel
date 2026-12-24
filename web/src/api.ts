@@ -51,6 +51,8 @@ export const api = {
   ack: (id: number) => call('POST', `/api/alerts/${id}/ack`).then(refreshState),
   /** One Alert's subject, or a whole rule. */
   snooze: (what: { alert: number } | { rule: string }, hours: number) => call('POST', '/api/snoozes', { ...what, hours }).then(refreshState),
+  /** 0 ends it. */
+  maintenance: (minutes: number) => call('POST', '/api/maintenance', { minutes }).then(refreshState),
   unsnooze: (rule: string, subject = '') => call('DELETE', `/api/snoozes/${encodeURIComponent(rule)}?subject=${encodeURIComponent(subject)}`).then(refreshState),
   settings: () => call<SettingsPayload>('GET', '/api/settings'),
   saveSettings: (s: Settings, revision: string) => call<SettingsPayload>('PUT', '/api/settings', s, { 'If-Match': revision }).then((p) => (refreshState(), p)),

@@ -32,6 +32,7 @@ function TopBar() {
         <Lamp status={feedOk ? 'up' : 'down'} />
         {feedOk ? 'Live from Netdata' : 'Netdata unreachable, metrics paused'}
       </span>
+      {snap?.maintenance && <Link to="/alerts" className="alert-count">Maintenance until {new Date(snap.maintenance.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</Link>}
       <Link to="/alerts" className={`alert-count${firing ? '' : ' none'}`}>
         {firing ? `${firing} firing` : 'No alerts'}
       </Link>

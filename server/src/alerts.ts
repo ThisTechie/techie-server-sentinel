@@ -4,9 +4,10 @@ import { RULES } from './config.ts'
 import { db, getSettings } from './db.ts'
 import { exposureState } from './exposure.ts'
 import { latest, netdataOk, ring } from './live.ts'
+import { isHeld } from './maintenance.ts'
 import { mediaHits } from './media.ts'
 import { dim } from './netdata.ts'
-import { SERVICES, state as serviceState, vpn } from './services.ts'
+import { blockedBy, shownServices, state as serviceState, vpn } from './services.ts'
 import { recentMediaErrors, smartView, volumesView } from './storage.ts'
 import type { Alert, RuleSetting, Severity, Snooze } from './types.ts'
 import { confirmSecurity, oldestSecuritySince, rebootRequiredSince, updatesView } from './updates.ts'
@@ -91,25 +92,24 @@ function evaluators(): Record<string, Evaluator> {
       return pct > (r.threshold ?? 100) ? [{ subjectKey: 'swap', subject: 'Swap', value: `${Math.round(pct)}% used` }] : []
     },
     service_down: (r) =>
-      SERVICES.flatMap((d) => {
+      shownServices().flatMap((d) => {
         const st = serviceState.get(d.id)
         const cfg = settings.services[d.id]
         if (!st || cfg?.alerts === 'none' || st.downStreak < (r.threshold ?? 3)) return []
         return [{ subjectKey: d.id, subject: d.name, value: st.detail, severity: cfg?.critical ? 'Critical' : undefined }]
       }),
     service_degraded: () =>
-      SERVICES.flatMap((d) => {
+      shownServices().flatMap((d) => {
         const st = serviceState.get(d.id)
         // The Unapproved Public Exposure rule alerts on Funnel itself.
         if (!st || d.id === 'funnel' || settings.services[d.id]?.alerts !== 'all' || st.status !== 'degraded') return []
         return [{ subjectKey: d.id, subject: d.name, value: st.detail }]
       }),
     service_unknown: () =>
-      SERVICES.flatMap((d) => {
+      shownServices().flatMap((d) => {
         const st = serviceState.get(d.id)
         if (st?.status !== 'unknown' || d.configured === false || settings.services[d.id]?.alerts !== 'all') return []
-        // Without Docker no container can be checked, and Docker raises its own Alert.
-        if (d.kind === 'container' && serviceState.get('docker')?.status === 'down') return []
+        if (blockedBy(d)) return []
         return [{ subjectKey: d.id, subject: d.name, value: st.detail }]
       }),
     vpn_leak: () => (!vpn.checkedAt || vpn.error ? null : vpn.leak ? [{ subjectKey: 'gluetun', subject: 'gluetun', value: 'Exit IP matches the home IP' }] : []),
@@ -254,7 +254,7 @@ function remind(now: number): void {
   const minutes = getSettings().reminderMinutes
   if (!minutes) return
   for (const a of openAlerts()) {
-    if (a.severity !== 'Critical' || a.acked_at || isSnoozed(a.rule, a.subject_key, now)) continue
+    if (a.severity !== 'Critical' || a.acked_at || isHeld(a.rule) || isSnoozed(a.rule, a.subject_key, now)) continue
     if (now - (a.last_notified_at ?? a.started_at) < minutes * 60_000) continue
     db.prepare('UPDATE alerts SET last_notified_at = ? WHERE id = ?').run(now, a.id)
     const rule = getSettings().rules.find((r) => r.id === a.rule)

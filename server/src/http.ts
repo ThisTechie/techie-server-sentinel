@@ -12,6 +12,7 @@ import { history, RANGE_SECONDS } from './history.ts'
 import { onSample, ring } from './live.ts'
 import { buildReport, type ReportKind } from './reports.ts'
 import { snapshot } from './snapshot.ts'
+import { endMaintenance, MAX_MINUTES, startMaintenance } from './maintenance.ts'
 import { DecisionError, decide, mediaConfigured, mediaView, NeedsConfirmation, PROFILES, requestersView } from './media.ts'
 import type { HistoryRange, MediaQuality, Settings, SettingsPayload } from './types.ts'
 import { checkDueSources } from './updates.ts'
@@ -139,6 +140,7 @@ function validateSettings(s: Settings): void {
     if (!isNum(iv.serviceSeconds, 15, 3600)) bad('service check interval')
     if (!isNum(iv.synologySeconds, 15, 3600)) bad('Synology interval')
     if (!isNum(iv.synologyTimeoutSeconds, 1, 30)) bad('Synology timeout')
+    if (!isNum(iv.publicSeconds, 30, 3600)) bad('public address interval')
     if (!isNum(iv.aptHours, 1, 168) || !isNum(iv.otherUpdatesHours, 1, 168)) bad('update interval')
     if (!isNum(iv.funnelMinutes, 1, 60)) bad('Funnel interval')
     if (!isNum(iv.smartHours, 1, 168)) bad('drive health interval')
@@ -205,6 +207,13 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   }
   if (req.method === 'DELETE' && (m = url.pathname.match(/^\/api\/snoozes\/([\w-]+)$/))) {
     unsnooze(m[1], url.searchParams.get('subject') ?? '')
+    return send(res, 200, { ok: true })
+  }
+  if (route === 'POST /api/maintenance') {
+    const { minutes } = await readJson<{ minutes: number }>(req)
+    if (minutes !== 0 && !isNum(minutes, 5, MAX_MINUTES)) throw new HttpError(400, 'Maintenance can last from 5 minutes to 24 hours')
+    if (minutes) startMaintenance(minutes)
+    else endMaintenance()
     return send(res, 200, { ok: true })
   }
   if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/reports\/(daily|weekly)$/))) {

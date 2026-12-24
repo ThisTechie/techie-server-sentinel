@@ -28,11 +28,11 @@ const worst = (all: Status[]): Status => all.reduce((a, b) => (RANK[b] > RANK[a]
 
 export function mediaStatus(statusOf: (id: string) => Status, published: Published): MediaStatus {
   const part = (name: string, ...ids: string[]): BoardPart => ({ name, status: worst(ids.map(statusOf)) })
-  const remote = (on: boolean | undefined): BoardPart => ({ name: 'Remote access', status: on === false ? 'down' : statusOf('tailscale') })
+  const remote = (on: boolean | undefined, id: string): BoardPart => ({ name: 'Remote access', status: on === false ? 'down' : worst([statusOf('tailscale'), statusOf(id)]) })
 
   const jellyfin = part('Jellyfin', 'jellyfin')
   const library = part('Video library', 'synology')
-  const jellyfinRemote = remote(published?.jellyfin)
+  const jellyfinRemote = remote(published?.jellyfin, 'jellyfin-public')
   const watch = worst([jellyfin.status, library.status, jellyfinRemote.status])
   const watching: BoardSection = {
     status: watch,
@@ -47,7 +47,7 @@ export function mediaStatus(statusOf: (id: string) => Status, published: Publish
   }
 
   const seerr = part('Seerr', 'seerr')
-  const seerrRemote = remote(published?.seerr)
+  const seerrRemote = remote(published?.seerr, 'seerr-public')
   const pipeline = [part('Movies', 'radarr'), part('Shows', 'sonarr'), part('Search', 'prowlarr', 'flaresolverr'), part('Downloads', 'gluetun', 'qbittorrent')]
   const front = worst([seerr.status, seerrRemote.status])
   // Finished downloads are copied to the library, so they wait while it is offline.

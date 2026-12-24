@@ -2,7 +2,7 @@ import { alertsBetween } from './alerts.ts'
 import { RULES } from './config.ts'
 import { getSettings, kvGet, kvSet, uptimePct } from './db.ts'
 import { peaks } from './history.ts'
-import { SERVICES } from './services.ts'
+import { shownServices } from './services.ts'
 import { volumesView } from './storage.ts'
 import { rebootRequiredSince, updatesView } from './updates.ts'
 import { fmtDuration } from './util.ts'
@@ -26,7 +26,7 @@ export function buildReport(kind: ReportKind, now = Date.now()): Report {
   const sections: Report['sections'] = []
 
   if (s.uptime) {
-    const rows = SERVICES.map((d) => ({ name: d.name, pct: uptimePct(d.id, days, now) }))
+    const rows = shownServices().map((d) => ({ name: d.name, pct: uptimePct(d.id, days, now) }))
     const known = rows.filter((r) => r.pct !== null).length
     const imperfect = rows.filter((r) => r.pct !== null && r.pct < 99.995).sort((a, b) => a.pct! - b.pct!)
     sections.push({
