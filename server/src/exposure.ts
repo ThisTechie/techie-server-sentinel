@@ -19,6 +19,7 @@ const KNOWN_TARGETS: Record<string, string> = {
 
 function serves(target: string | undefined): string {
   if (!target) return 'static content'
+  if (ENV.socket && target === `unix:${ENV.socket}`) return 'Sentinel'
   const port = target.match(/:(\d+)/)?.[1]
   return (port && KNOWN_TARGETS[port]) || target
 }

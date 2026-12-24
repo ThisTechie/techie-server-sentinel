@@ -19,6 +19,8 @@ export const ENV = {
   root: ROOT,
   dev: env('SENTINEL_DEV') === '1',
   port: Number(env('SENTINEL_PORT', '5199')),
+  /** Listen here instead of on the port, so that only this user and root can connect (ADR-0008). */
+  socket: env('SENTINEL_DEV') === '1' ? '' : env('SENTINEL_SOCKET'),
   dbPath: env('SENTINEL_DB', path.join(ROOT, 'data', 'sentinel.sqlite3')),
   webDist: env('SENTINEL_WEB_DIST', path.join(ROOT, 'web', 'dist')),
   operatorLogin: env('SENTINEL_OPERATOR_LOGIN'),

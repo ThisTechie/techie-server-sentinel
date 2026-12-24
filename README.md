@@ -33,8 +33,10 @@ After changing code, rebuild and run `systemctl --user restart techie-server-sen
 The Dashboard is published on the tailnet only by:
 
 ```sh
-tailscale serve --bg --https=8445 http://127.0.0.1:5199
+tailscale serve --bg --https=8445 unix:$XDG_RUNTIME_DIR/techie-server-sentinel/dashboard.sock
 ```
+
+The Dashboard listens on that Unix socket rather than on a port, so no other user or container on the Host can reach it and pretend to be the Operator (ADR-0008). For development, `SENTINEL_DEV=1` listens on `127.0.0.1:5199` instead, with no login.
 
 Never use `tailscale funnel` for this port. If Funnel ever publishes it, Sentinel refuses all requests and raises a Critical Alert.
 

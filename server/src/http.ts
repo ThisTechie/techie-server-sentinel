@@ -67,13 +67,14 @@ async function readJson<T>(req: http.IncomingMessage): Promise<T> {
   }
 }
 
-// ---------- access (ADR-0004) ----------
+// ---------- access (ADR-0004, ADR-0008) ----------
 
 const ALLOWED_HOSTS = new Set([`${ENV.tailnetName}:${ENV.dashboardPort}`, ENV.tailnetName])
 if (ENV.dev) for (const h of ['127.0.0.1', 'localhost']) for (const p of ['', `:${ENV.port}`, ':5198']) ALLOWED_HOSTS.add(h + p)
 
 function authorise(req: http.IncomingMessage): void {
-  const host = req.headers.host ?? ''
+  // Over a socket, `tailscale serve` sends the address that was asked for only as the forwarded one.
+  const host = String((ENV.socket ? req.headers['x-forwarded-host'] : req.headers.host) ?? '')
   if (!ALLOWED_HOSTS.has(host)) throw new HttpError(421, 'Wrong host')
   if (!ENV.dev && req.headers['tailscale-user-login'] !== ENV.operatorLogin) throw new HttpError(403, 'Only the Operator can use the Dashboard')
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -290,6 +291,15 @@ export function startHttp(): http.Server {
       else res.end()
     }
   })
+  if (ENV.socket) {
+    // Left behind if the last run was killed.
+    if (fs.lstatSync(ENV.socket, { throwIfNoEntry: false })?.isSocket()) fs.unlinkSync(ENV.socket)
+    server.listen(ENV.socket, () => {
+      fs.chmodSync(ENV.socket, 0o600)
+      log.info(`Dashboard API on ${ENV.socket}`)
+    })
+    return server
+  }
   server.listen(ENV.port, '127.0.0.1', () => log.info(`Dashboard API on http://127.0.0.1:${ENV.port}${ENV.dev ? ' (dev: no login required)' : ''}`))
   return server
 }
