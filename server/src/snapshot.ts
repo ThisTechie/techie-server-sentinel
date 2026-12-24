@@ -8,6 +8,7 @@ import { servicesView } from './services.ts'
 import { smartView, volumesView } from './storage.ts'
 import type { ServiceGroup, Snapshot } from './types.ts'
 import { rebootRequiredSince, updatesView } from './updates.ts'
+import { usageView } from './usage.ts'
 
 export function groupsView(): ServiceGroup[] {
   const s = getSettings()
@@ -19,6 +20,7 @@ export async function snapshot(): Promise<Snapshot> {
   const { criticalWarnings: _, ...smart } = smartView()
   return {
     generatedAt: Date.now(),
+    usage: usageView(),
     services: servicesView(),
     groups: groupsView(),
     alerts: alertsView(),

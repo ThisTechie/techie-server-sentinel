@@ -129,8 +129,22 @@ export interface SensorInfo {
   value: number | null
 }
 
+export interface UsageCount {
+  count: number
+  /** Can be fewer than the count: Minecraft servers may hide names, and one person can have two streams. */
+  names: string[]
+}
+
+/** Who is using the Host. Null means it could not be read. */
+export interface Usage {
+  players: UsageCount | null
+  viewers: UsageCount | null
+  checkedAt: number | null
+}
+
 export interface Snapshot {
   generatedAt: number
+  usage: Usage
   services: WatchedService[]
   groups: ServiceGroup[]
   alerts: Alert[]

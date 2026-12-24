@@ -11,6 +11,7 @@ import { dueReports, markSent } from './reports.ts'
 import { runChecks } from './services.ts'
 import { refreshSmart, sampleVolumes } from './storage.ts'
 import { checkDueSources } from './updates.ts'
+import { checkUsage } from './usage.ts'
 import { errMsg, every, fetchWithTimeout, log } from './util.ts'
 
 log.info(`Techie Server Sentinel starting${ENV.dev ? ' in dev mode' : ''}`)
@@ -31,6 +32,7 @@ const jobs = [
   every(() => 10 * 60_000, () => sampleVolumes(), 'volume sampling', 15_000),
   every(() => iv().smartHours * 3_600_000, refreshSmart, 'drive health', 5000),
   every(() => 30_000, pollMedia, 'media requests', 4000),
+  every(() => 30_000, checkUsage, 'server use', 1000),
   every(() => 5000, () => evaluate(), 'alert evaluation', 20_000),
   every(
     () => 60_000,

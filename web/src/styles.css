@@ -190,10 +190,16 @@ h1.page {
 .overview {
   grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
   grid-template-areas:
+    'usage usage'
     'mimic temps'
     'mimic volumes'
     'charts side';
 }
+.overview .a-usage { grid-area: usage; }
+.in-use { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); }
+.in-use .mark { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--ink-dim); }
+.in-use.on .mark { border-color: #7fa7c9; background: #7fa7c9; }
+.in-use.unsure .mark { border-style: dashed; }
 .overview .a-mimic { grid-area: mimic; }
 .overview .a-temps { grid-area: temps; }
 .overview .a-volumes { grid-area: volumes; }
@@ -202,7 +208,7 @@ h1.page {
 @media (max-width: 1000px) {
   .overview {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: 'mimic' 'temps' 'charts' 'volumes' 'side';
+    grid-template-areas: 'usage' 'mimic' 'temps' 'charts' 'volumes' 'side';
   }
   main { padding: var(--s3); }
   .topbar { padding: var(--s3); gap: var(--s3); flex-wrap: wrap; }

@@ -223,6 +223,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 **Pages.** These match the approved mockup in `web/`:
 
 1. **Overview**
+   - **In use:** whether anyone is watching Jellyfin or playing on a Minecraft server, how many and who. It is checked every 30 s, with the server-list request the game itself uses and Jellyfin's session list. A stream paused for over 30 minutes doesn't count. What people watch is not shown. If either cannot be read, it says so instead of "Not in use".
    - The service **schematic**: the Host with its Service Groups and services, shown with Status lamps. gluetun and qbittorrent are drawn connected, to show that qbittorrent's traffic runs through gluetun.
    - Temperatures with sparklines, fan, Storage bars with the Fill Forecast, and live CPU, Memory and Network charts.
    - Firing Alerts, an Updates summary, and Host info.

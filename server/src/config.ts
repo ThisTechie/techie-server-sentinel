@@ -8,6 +8,12 @@ function env(name: string, fallback = ''): string {
   return process.env[name]?.trim() || fallback
 }
 
+function portRange(v: string): [number, number] {
+  const [from, to = from] = v.split('-').map(Number)
+  if (!(from > 0 && to >= from && to < 65536 && to - from < 100)) throw new Error(`SENTINEL_MINECRAFT_PORTS is not a port range: ${v}`)
+  return [from, to]
+}
+
 /** Secrets and deployment facts. Only ever read from the environment (.env), never the Dashboard. */
 export const ENV = {
   root: ROOT,
@@ -39,6 +45,8 @@ export const ENV = {
   qbitPassword: env('QBITTORRENT_PASSWORD'),
   jellyfinUrl: env('JELLYFIN_URL', 'http://127.0.0.1:8096'),
   jellyfinKey: env('JELLYFIN_API_KEY'),
+  /** The ports AMP gives its Minecraft servers, first and last. */
+  minecraftPorts: portRange(env('SENTINEL_MINECRAFT_PORTS', '25565-25580')),
   /** Where Linux describes running processes. Only tests change it. */
   procDir: env('SENTINEL_PROC_DIR', '/proc'),
   /** Shared with the server-backup service, which runs as root (ADR-0007). */
