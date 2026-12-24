@@ -78,7 +78,7 @@ Without the account, only Minecraft servers are counted. A few AMP games don't r
 ```sh
 (cd server && npm run dev)     # API on 127.0.0.1:5199, relaxed Host and login checks
 (cd web && npm run dev)        # Vite on 127.0.0.1:5198, proxies /api to 5199
-(cd server && npm test)
+(cd server && npm test)          # compiles to dist-test, so it is safe while the service runs
 ```
 
-Stop the service first (`systemctl --user stop techie-server-sentinel`) since dev uses the same port.
+Before `npm run dev`, stop the service (`systemctl --user stop techie-server-sentinel`) since dev uses the same port and compiles to `dist`, which the service runs from.

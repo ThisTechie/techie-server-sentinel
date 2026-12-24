@@ -73,12 +73,16 @@ export function errMsg(e: unknown): string {
   return String(e)
 }
 
+/** When each job last finished without an error. */
+export const lastDone = new Map<string, number>()
+
 export function every(ms: () => number, fn: () => Promise<void> | void, name: string, initialDelayMs = 0): { stop(): void } {
   let timer: NodeJS.Timeout
   let stopped = false
   const tick = async () => {
     try {
       await fn()
+      lastDone.set(name, Date.now())
     } catch (e) {
       log.error(`${name} failed:`, e)
     }

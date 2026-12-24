@@ -104,6 +104,14 @@ function evaluators(): Record<string, Evaluator> {
         if (!st || d.id === 'funnel' || settings.services[d.id]?.alerts !== 'all' || st.status !== 'degraded') return []
         return [{ subjectKey: d.id, subject: d.name, value: st.detail }]
       }),
+    service_unknown: () =>
+      SERVICES.flatMap((d) => {
+        const st = serviceState.get(d.id)
+        if (st?.status !== 'unknown' || d.configured === false || settings.services[d.id]?.alerts !== 'all') return []
+        // Without Docker no container can be checked, and Docker raises its own Alert.
+        if (d.kind === 'container' && serviceState.get('docker')?.status === 'down') return []
+        return [{ subjectKey: d.id, subject: d.name, value: st.detail }]
+      }),
     vpn_leak: () => (!vpn.checkedAt || vpn.error ? null : vpn.leak ? [{ subjectKey: 'gluetun', subject: 'gluetun', value: 'Exit IP matches the home IP' }] : []),
     volume_space: () => {
       if (!netdataOk()) return null
@@ -117,12 +125,14 @@ function evaluators(): Record<string, Evaluator> {
         return []
       })
     },
-    fill_forecast: () =>
-      volumesView().flatMap((v) => {
+    fill_forecast: () => {
+      if (!netdataOk()) return null
+      return volumesView().flatMap((v) => {
         const cfg = settings.volumes[v.mount]
         if (!cfg?.forecast || v.fullInDays === null || v.fullInDays >= cfg.forecastDays) return []
         return [{ subjectKey: v.mount, subject: v.mount, value: `Full in ${v.fullInDays < 1 ? `${Math.round(v.fullInDays * 24)} h` : `${v.fullInDays.toFixed(1)} days`}` }]
-      }),
+      })
+    },
     drive_health: () => {
       const sm = smartView()
       if (sm.health === 'Unknown') return null

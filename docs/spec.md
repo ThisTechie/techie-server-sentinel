@@ -46,7 +46,7 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 ```
 
 - **Stack** (ADR-0002): Node + TypeScript, discord.js, React + Vite, uPlot for charts, and SQLite.
-- **One process.** A systemd user unit (`techie-server-sentinel.service`) runs it with `Restart=always`. It also pings a healthchecks.io dead-man's switch every minute, so the Operator still hears about it if Sentinel itself dies.
+- **One process.** A systemd user unit (`techie-server-sentinel.service`) runs it with `Restart=always`. It also pings a healthchecks.io dead-man's switch every minute, so the Operator still hears about it if Sentinel itself dies. It reports failure there instead when, for 5 minutes, Discord has been disconnected or has not accepted a waiting Alert message, or when Service Checks or alert evaluation have stopped finishing. At healthchecks.io that is the check's `/fail` address, with the reason but no names or addresses; for any other service it stops pinging.
 - **Least privilege** (ADR-0003):
   - Runs as the Operator's own user (in the `docker` group) as a systemd user unit, like ThisTechie AI. It needs no sudo at all.
   - Every read it makes works without root: apt simulation, `fwupdmgr get-updates`, `tailscale serve status`, and Netdata for SMART.
@@ -71,7 +71,7 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 
 ## 4. Watched Services and Service Checks
 
-A Service Check produces a Check Result with a Status (Up, Degraded, Down or Unknown) and a one-line detail. A Watched Service raises Down after **3 consecutive failed checks**. A check that cannot run returns Unknown and never counts as Down.
+A Service Check produces a Check Result with a Status (Up, Degraded, Down or Unknown) and a one-line detail. A Watched Service raises Down after **3 consecutive failed checks**. A check that cannot run returns Unknown and never counts as Down, but has its own Alert Rule (§8). The count of failed checks survives a restart of Sentinel, so an open Alert stays open.
 
 A Service Group shows the worst Status of its members, ranked Down, then Degraded, then Unknown, then Up. Alerts are always raised against individual services, never against a group.
 
@@ -88,6 +88,7 @@ A Service Group shows the worst Status of its members, ranked Down, then Degrade
 | Game | AMP | Container up, and its panel answers HTTP |
 | Game | playit | systemd unit active |
 | Host services | Samba | `smbd` and `nmbd` active |
+| Host services | Docker (**Critical Service**) | Unit active, and the API answers |
 | Host services | Netdata | Unit active, and the API answers |
 | Host services | smartd | Unit active |
 | ThisTechie AI | ThisTechie AI | `thistechie-ai.service` active, and `GET 127.0.0.1:8787/healthz` succeeds (ADR-0005). An open Outage means Degraded. |
@@ -164,6 +165,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | Swap used | above 50% | Warning | 10 min |
 | Watched Service Down | 3 failed checks in a row | Warning (Critical for Critical Services) | — |
 | Watched Service Degraded | Degraded (except ThisTechie AI) | Info | 10 min |
+| Watched Service Unknown | cannot be checked (except ThisTechie AI, a Network Mount that is not set up, and containers while Docker is Down) | Warning | 10 min |
 | gluetun IP leak | VPN exit IP matches home IP | Critical | immediate |
 | Volume free space | below the Volume's thresholds | Warning or Critical, per threshold | 5 min |
 | Fill Forecast | full within 3 days | Warning | — |
@@ -184,7 +186,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 
 | Channel | Content |
 |---|---|
-| #alerts | One message per Alert: Severity, rule, detail, and a link to the Dashboard. Each has **Acknowledge** and **Snooze** buttons (1 h, 4 h, 24 h). Resolved Alerts are posted as replies. |
+| #alerts | One message per Alert: Severity, rule, detail, and a link to the Dashboard. Each has **Acknowledge** and **Snooze** buttons (1 h, 4 h, 24 h). Resolved Alerts are posted as replies. Messages wait in the database until Discord accepts them, for up to 7 days, and say so when they are late. An Alert that ended before it could be sent arrives as one message, without a mention. |
 | #reports | A daily Report at 09:00 and a weekly Report on Mondays |
 | #status | The **Status Board**: a single message, edited in place every minute, showing every Service Group and Watched Service |
 
@@ -199,6 +201,8 @@ Names, device ids and paths must match a strict pattern before they are placed i
 - It is edited every minute, and about 2 s after a Status changes. The time of the last check shows readers when the Host itself is offline.
 - A failed edit is retried and never posts a second message. Picking another channel, or Off, deletes the old one.
 
+**Connection.** A failed login, or a session Discord ends for good, is retried after 10 s, then at doubling intervals up to 5 minutes.
+
 **Presence.** The bot shows Online when Up, Idle when Degraded or Unknown, and Do Not Disturb when Down, with a short status line. It follows the Media Board's overall Status by default, or the worst Status of every Watched Service, or stays Online. If the Host is offline, Discord shows the bot as offline.
 
 **Report contents.** Each section can be toggled in Settings: Service uptime, Alerts raised, resource peaks, Storage and Fill Forecasts, and Pending Updates.
@@ -211,7 +215,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | `/report [daily\|weekly]` | Posts a Report now |
 | `/alerts` | Lists Firing Alerts |
 | `/ack <alert>` | Acknowledges an Alert |
-| `/snooze <rule> <duration>` | Snoozes an Alert Rule |
+| `/snooze <rule> <duration>` | Snoozes an Alert Rule, found by typing part of its name |
 | `/updates` | Lists Pending Updates, highlighting Security Updates |
 
 ## 10. Dashboard
@@ -261,6 +265,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | Hourly uptime rollups | 1 year |
 | Alerts | 1 year |
 | Update snapshots | 90 days |
+| Alert messages waiting for Discord | 7 days |
 | Volume samples | 90 days |
 | Settings | indefinitely |
 

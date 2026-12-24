@@ -12,12 +12,13 @@ import {
   PermissionFlagsBits,
   RESTJSONErrorCodes,
   SlashCommandBuilder,
+  type AutocompleteInteraction,
   type ChatInputCommandInteraction,
   type Guild,
   type Interaction,
   type TextChannel,
 } from 'discord.js'
-import { acknowledge, getAlert, onAlertEvent, openAlerts, setDiscordMessage, snooze, toAlert, type AlertEvent, type AlertRow } from './alerts.ts'
+import { acknowledge, getAlert, onAlertEvent, openAlerts, setDiscordMessage, snooze, toAlert, type AlertRow } from './alerts.ts'
 import { ENV, RULES } from './config.ts'
 import { getSettings, kvGet, kvSet, onSettings } from './db.ts'
 import { onMediaButton, onMediaModal, syncMedia, testPayload, type EditResult, type Messenger, type Payload, type SendResult } from './discordMedia.ts'
@@ -25,6 +26,7 @@ import { exposureState } from './exposure.ts'
 import { ring } from './live.ts'
 import { mediaLinks, onMedia, setReachable } from './media.ts'
 import { mediaStatus, presenceFor, syncBoard, type BoardPort, type BoardRef, type BoardSection, type MediaStatus } from './mediaBoard.ts'
+import { enqueue, flush, type Delivery, type DeliveryResult } from './outbox.ts'
 import { buildReport, type Report, type ReportKind } from './reports.ts'
 import { onServiceChange, SERVICES, servicesView, state as serviceState } from './services.ts'
 import { groupsView } from './snapshot.ts'
@@ -39,6 +41,10 @@ const SNOOZE_HOURS = [1, 4, 24]
 
 let client: Client | null = null
 let ready = false
+let downSince: number | null = Date.now()
+
+/** When the connection to Discord was lost, or null when it is up or the bot is not used. */
+export const discordDownSince = () => (ENV.discordToken ? downSince : null)
 
 export function discordStatus(): { connected: boolean; guildName: string | null } {
   const gid = getSettings().discord.guildId
@@ -102,51 +108,56 @@ function alertButtons(a: AlertRow): ActionRowBuilder<ButtonBuilder>[] {
   return [row]
 }
 
-async function postAlert(a: AlertRow, mention: boolean, note?: string): Promise<void> {
-  const ch = await channel(getSettings().discord.alertsChannelId)
-  if (!ch) return
-  const op = getSettings().discord.operatorUserId
-  const msg = await ch.send({
-    content: mention && op ? `<@${op}>` : undefined,
-    embeds: [alertEmbed(a, note)],
-    components: alertButtons(a),
-    allowedMentions: { users: mention && op ? [op] : [] },
-  })
-  if (!a.discord_message_id) setDiscordMessage(a.id, msg.id)
-}
+const isCode = (e: unknown, ...codes: (string | number)[]) => e instanceof DiscordAPIError && codes.includes(e.code)
 
-async function editAlertMessage(a: AlertRow): Promise<void> {
-  if (!a.discord_message_id) return
-  const ch = await channel(getSettings().discord.alertsChannelId)
-  const msg = await ch?.messages.fetch(a.discord_message_id).catch(() => null)
-  await msg?.edit({ embeds: [alertEmbed(a)], components: alertButtons(a) })
-}
+/** Sends or edits the message for one queued Alert event. Throws when it should be tried again. */
+async function deliverAlert(d: Delivery): Promise<DeliveryResult> {
+  const { alert: a, type } = d
+  const s = getSettings()
+  if (!s.discord.alertsChannelId) return 'refused'
+  if (!ready || !client) return 'retry'
+  const ch = await client.channels.fetch(s.discord.alertsChannelId)
+  if (ch?.type !== ChannelType.GuildText) throw new Error('the Alerts channel is not a text channel')
 
-async function onAlert(e: AlertEvent): Promise<void> {
-  if (!ready) return
-  const a = e.type === 'resolved' ? e.alert : (getAlert(e.alert.id) ?? e.alert)
-  switch (e.type) {
-    case 'fired':
-      return postAlert(a, e.mention)
-    case 'escalated':
-      return postAlert(a, e.mention, 'Escalated.')
-    case 'reminder':
-      return postAlert(a, e.mention, `Reminder: Firing for ${fmtDuration(Date.now() - a.started_at)}, not acknowledged.`)
-    case 'acked':
-      return editAlertMessage(a)
-    case 'resolved': {
-      await editAlertMessage(a)
-      if (!getSettings().resolvedMessages) return
-      const ch = await channel(getSettings().discord.alertsChannelId)
-      if (!ch) return
-      await ch.send({
-        embeds: [alertEmbed(a, `After ${fmtDuration(a.resolved_at! - a.started_at)}.`)],
-        reply: a.discord_message_id ? { messageReference: a.discord_message_id, failIfNotExists: false } : undefined,
-        allowedMentions: { parse: [] },
-      })
+  const post = async (note: string | undefined, reply = false) => {
+    const op = d.mention ? s.discord.operatorUserId : ''
+    return ch.send({
+      content: op ? `<@${op}>` : undefined,
+      embeds: [alertEmbed(a, note)],
+      components: reply ? [] : alertButtons(a),
+      reply: reply && a.discord_message_id ? { messageReference: a.discord_message_id, failIfNotExists: false } : undefined,
+      allowedMentions: { parse: [], users: op ? [op] : [] },
+      // If Discord took the message but its answer was lost, the next try does not post it twice.
+      nonce: `alert-${d.id}`,
+      enforceNonce: true,
+    })
+  }
+
+  try {
+    if (type === 'acked' || type === 'resolved') {
+      if (a.discord_message_id)
+        await ch.messages.edit(a.discord_message_id, { embeds: [alertEmbed(a)], components: alertButtons(a) }).catch((e) => {
+          if (!isCode(e, RESTJSONErrorCodes.UnknownMessage)) throw e
+        })
+      if (type === 'resolved' && s.resolvedMessages) await post(`After ${fmtDuration(a.resolved_at! - a.started_at)}.`, true)
+      return 'ok'
     }
+    const notes: string[] = []
+    if (type === 'escalated') notes.push('Escalated.')
+    if (type === 'reminder') notes.push(`Reminder: Firing for ${fmtDuration(Date.now() - a.started_at)}, not acknowledged.`)
+    if (Date.now() - d.queuedAt > 60_000) notes.push(`Sent late: Discord could not be reached <t:${Math.floor(d.queuedAt / 1000)}:R>.`)
+    if (a.resolved_at !== null) notes.push(`It lasted ${fmtDuration(a.resolved_at - a.started_at)}.`)
+    const msg = await post(notes.join(' ') || undefined)
+    if (!a.discord_message_id) setDiscordMessage(a.id, msg.id)
+    return 'ok'
+  } catch (e) {
+    if (!(e instanceof DiscordAPIError) || e.status !== 400) throw e
+    log.error(`Discord refused the message for Alert ${a.id}:`, errMsg(e))
+    return 'refused'
   }
 }
+
+const flushAlerts = () => void flush(deliverAlert).catch((e) => log.error('Sending Alert messages failed:', errMsg(e)))
 
 // ---------- Status Board and /status ----------
 
@@ -313,7 +324,7 @@ function commands() {
           .setName('rule')
           .setDescription('Alert Rule')
           .setRequired(true)
-          .addChoices(...RULES.slice(0, 25).map((r) => ({ name: r.name.slice(0, 100), value: r.id }))),
+          .setAutocomplete(true),
       )
       .addStringOption((o) =>
         o
@@ -380,7 +391,19 @@ async function onCommand(i: ChatInputCommandInteraction): Promise<void> {
   }
 }
 
+/** Discord allows 25 fixed choices, and there are more Alert Rules than that. */
+export function ruleChoices(typed: string): { name: string; value: string }[] {
+  const q = typed.trim().toLowerCase()
+  return RULES.filter((r) => r.name.toLowerCase().includes(q)).slice(0, 25).map((r) => ({ name: r.name.slice(0, 100), value: r.id }))
+}
+
+async function onAutocomplete(i: AutocompleteInteraction): Promise<void> {
+  const allowed = i.user.id === getSettings().discord.operatorUserId
+  await i.respond(allowed && i.commandName === 'snooze' ? ruleChoices(i.options.getFocused()) : []).catch(() => {})
+}
+
 async function onInteraction(i: Interaction): Promise<void> {
+  if (i.isAutocomplete()) return onAutocomplete(i)
   if (!i.isChatInputCommand() && !i.isButton() && !i.isModalSubmit()) return
   const op = getSettings().discord.operatorUserId
   if (!op || i.user.id !== op) {
@@ -457,37 +480,84 @@ export async function sendTestMessage(discordId: string): Promise<'sent' | 'refu
 
 // ---------- lifecycle ----------
 
-export async function startDiscord(): Promise<void> {
-  if (!ENV.discordToken) {
-    log.info('DISCORD_TOKEN is not set; the Discord bot is disabled.')
-    return
+let stopping = false
+let attempt = 0
+let retryTimer: NodeJS.Timeout | null = null
+
+/** discord.js reconnects by itself after most losses, but not after a failed login or a refused session. */
+function connectLater(): void {
+  ready = false
+  downSince ??= Date.now()
+  if (stopping || retryTimer) return
+  const wait = Math.min(10_000 * 2 ** attempt++, 5 * 60_000)
+  log.info(`Discord: trying again in ${wait / 1000} s`)
+  retryTimer = setTimeout(() => {
+    retryTimer = null
+    void connect()
+  }, wait)
+}
+
+async function connect(): Promise<void> {
+  // A destroyed client cannot connect again, so every attempt needs a new one.
+  const old = client
+  const c = new Client({ intents: [GatewayIntentBits.Guilds] })
+  client = c
+  await old?.destroy().catch(() => {})
+  const on = (f: () => void) => () => {
+    if (c === client && !stopping) f()
   }
-  client = new Client({ intents: [GatewayIntentBits.Guilds] })
-  client.once(Events.ClientReady, async (c) => {
+  const up = on(() => {
     ready = true
-    log.info(`Discord: logged in as ${c.user.tag} in ${c.guilds.cache.size} guild(s)`)
+    downSince = null
+    flushAlerts()
+  })
+  c.once(Events.ClientReady, async () => {
+    if (c !== client) return
+    up()
+    attempt = 0
+    log.info(`Discord: logged in as ${c.user?.tag} in ${c.guilds.cache.size} guild(s)`)
     // Long enough for the first Service Checks to replace what was stored before the restart.
     refreshSoon(10_000)
     await registerCommands()
   })
   // A new gateway session starts with a blank presence.
-  client.on(Events.ShardReady, () => {
+  c.on(Events.ShardReady, on(() => {
+    downSince = null
     shownPresence = ''
     refreshSoon(10_000)
-  })
+  }))
+  c.on(Events.ShardReconnecting, on(() => (downSince ??= Date.now())))
+  c.on(Events.ShardDisconnect, on(connectLater))
+  c.on(Events.ShardResume, up)
+  c.on(Events.GuildCreate, () => void registerCommands())
+  c.on(Events.InteractionCreate, (i) => void onInteraction(i))
+  c.on(Events.Error, (e) => log.warn('Discord error:', errMsg(e)))
+  try {
+    await c.login(ENV.discordToken)
+  } catch (e) {
+    log.error('Discord login failed:', errMsg(e))
+    on(connectLater)()
+  }
+}
+
+export async function startDiscord(): Promise<void> {
+  if (!ENV.discordToken) {
+    log.info('DISCORD_TOKEN is not set; the Discord bot is disabled.')
+    return
+  }
   onServiceChange((_, prev, next) => {
     if (prev?.status !== next.status) refreshSoon()
   })
   onSettings(() => refreshSoon(500))
-  client.on(Events.ShardDisconnect, () => (ready = false))
-  client.on(Events.ShardResume, () => (ready = true))
-  client.on(Events.GuildCreate, () => void registerCommands())
-  client.on(Events.InteractionCreate, (i) => void onInteraction(i))
-  client.on(Events.Error, (e) => log.warn('Discord error:', errMsg(e)))
   onMedia(() => {
     if (ready) void syncMedia(messenger).catch((e) => log.warn('Request messages failed:', errMsg(e)))
   })
-  onAlertEvent((e) => void onAlert(e).catch((err) => log.warn('Discord alert post failed:', errMsg(err))))
+  onAlertEvent((e) => {
+    if (!getSettings().discord.alertsChannelId) return
+    enqueue(e)
+    flushAlerts()
+  })
+  setInterval(flushAlerts, 15_000)
   let lastGuild = getSettings().discord.guildId
   setInterval(() => {
     if (!ready) return
@@ -499,10 +569,12 @@ export async function startDiscord(): Promise<void> {
       void registerCommands()
     }
   }, 60_000)
-  await client.login(ENV.discordToken).catch((e) => log.error('Discord login failed:', errMsg(e)))
+  await connect()
 }
 
 export async function stopDiscord(): Promise<void> {
+  stopping = true
   ready = false
+  if (retryTimer) clearTimeout(retryTimer)
   await client?.destroy()
 }

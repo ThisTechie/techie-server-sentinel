@@ -1,8 +1,8 @@
 import fs from 'node:fs'
 import net from 'node:net'
 import { ENV } from './config.ts'
-import { getSettings, lastCheck, recordCheck, timeline, uptimePct } from './db.ts'
-import { inspectContainer } from './docker.ts'
+import { getSettings, recordCheck, restoreCheck, timeline, uptimePct } from './db.ts'
+import { dockerGet, inspectContainer } from './docker.ts'
 import { exposureState } from './exposure.ts'
 import { netdataInfo } from './netdata.ts'
 import type { ServiceKind, Status, WatchedService } from './types.ts'
@@ -20,6 +20,8 @@ interface ServiceDef {
   feeds?: string
   /** Checked on the Synology interval rather than the Service Check interval. */
   slow?: boolean
+  /** False when the Operator has not set it up, so not knowing its Status is no problem. */
+  configured?: boolean
   check: () => Promise<CheckOutcome>
 }
 
@@ -220,6 +222,22 @@ export const SERVICES: ServiceDef[] = [
       return { status: 'up', detail: n === 1 ? '1 public exposure, approved' : `${n} public exposures, all approved` }
     },
   },
+  {
+    id: 'docker',
+    name: 'Docker',
+    kind: 'systemd',
+    async check() {
+      const u = await systemdCheck(['docker'])
+      if (u.status !== 'up') return u
+      const t0 = performance.now()
+      try {
+        await dockerGet('/version')
+        return { status: 'up', detail: `Unit active, API answered in ${Math.round(performance.now() - t0)} ms` }
+      } catch (e) {
+        return { status: 'down', detail: `Unit active, but the API failed (${errMsg(e)})` }
+      }
+    },
+  },
   { ...container('gluetun', 'gluetun', gluetunExtra), feeds: 'qbittorrent' },
   container('qbittorrent', 'qbittorrent', async (c) => {
     const gluetun = await inspectContainer('gluetun').catch(() => null)
@@ -321,7 +339,7 @@ export const SERVICES: ServiceDef[] = [
       }
     },
   },
-  { id: 'synology', name: 'Synology video', kind: 'mount', slow: true, check: synologyCheck },
+  { id: 'synology', name: 'Synology video', kind: 'mount', slow: true, configured: !!(ENV.nasHost && ENV.nasMount), check: synologyCheck },
 ]
 
 // ---------- runner ----------
@@ -333,8 +351,8 @@ export function onServiceChange(f: (id: string, prev: ServiceState | undefined, 
 }
 
 for (const s of SERVICES) {
-  const last = lastCheck(s.id)
-  if (last) state.set(s.id, { status: last.status, detail: last.detail, lastCheck: last.ts, downStreak: 0, since: last.ts })
+  const last = restoreCheck(s.id)
+  if (last) state.set(s.id, { status: last.status, detail: last.detail, lastCheck: last.ts, downStreak: last.downStreak, since: last.since })
 }
 
 async function runOne(def: ServiceDef): Promise<void> {

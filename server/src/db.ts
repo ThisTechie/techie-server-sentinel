@@ -28,6 +28,10 @@ CREATE TABLE IF NOT EXISTS alerts (
   discord_message_id TEXT, last_notified_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS alerts_open ON alerts (resolved_at);
+CREATE TABLE IF NOT EXISTS alert_outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, alert_id INTEGER NOT NULL, type TEXT NOT NULL,
+  mention INTEGER NOT NULL, queued_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS snoozes (rule TEXT PRIMARY KEY, until INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS update_snapshots (ts INTEGER NOT NULL, source TEXT NOT NULL, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS volume_samples (mount TEXT NOT NULL, ts INTEGER NOT NULL, free_bytes INTEGER NOT NULL, total_bytes INTEGER NOT NULL);
@@ -85,6 +89,20 @@ export function lastCheck(service: string): { ts: number; status: Status; detail
     | undefined) ?? null
 }
 
+/**
+ * Where a service stood when Sentinel last ran: its last result, when that Status began, and how many
+ * checks in a row were Down. As while running, Unknown neither adds to that count nor ends it.
+ */
+export function restoreCheck(service: string): { ts: number; status: Status; detail: string; since: number; downStreak: number } | null {
+  const last = lastCheck(service)
+  if (!last) return null
+  const at = (where: string, ...args: string[]) =>
+    (db.prepare(`SELECT ts FROM check_results WHERE service = ? AND ${where} ORDER BY ts DESC LIMIT 1`).get(service, ...args) as { ts: number } | undefined)?.ts ?? 0
+  const since = db.prepare('SELECT MIN(ts) t FROM check_results WHERE service = ? AND ts > ?').get(service, at('status <> ?', last.status)) as { t: number }
+  const down = db.prepare("SELECT COUNT(*) n FROM check_results WHERE service = ? AND ts > ? AND status = 'down'").get(service, at("status IN ('up', 'degraded')")) as { n: number }
+  return { ...last, since: since.t, downStreak: down.n }
+}
+
 const RANK: Record<Status, number> = { up: 0, unknown: 1, degraded: 2, down: 3 }
 
 /** Worst Status per half-hour slot over the last 24 h, oldest first. */
@@ -136,6 +154,7 @@ export function prune(now = Date.now()): void {
   db.prepare('DELETE FROM update_snapshots WHERE ts < ?').run(now - 90 * day)
   db.prepare('DELETE FROM volume_samples WHERE ts < ?').run(now - 90 * day)
   db.prepare('DELETE FROM media_requests WHERE closed_at IS NOT NULL AND closed_at < ?').run(now - 365 * day)
+  db.prepare('DELETE FROM alert_outbox WHERE queued_at < ?').run(now - 7 * day)
   db.prepare('DELETE FROM snoozes WHERE until < ?').run(now)
   db.prepare('DELETE FROM metric_minutes WHERE ts < ?').run(Math.floor((now - 8 * day) / 1000))
 }
