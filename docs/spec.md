@@ -1,6 +1,6 @@
 # Techie Server Sentinel — Specification
 
-Status: built (December 2026). §16 (media requests) is live; a real approval and real Discord messages have not been tried yet.
+Status: built (December 2026). §16 (media requests) is live; direct messages to Requesters have been used for real; approving from the buttons has not.
 Vocabulary follows [CONTEXT.md](../CONTEXT.md); decisions are recorded in [docs/adr](adr/). Where this spec and an ADR disagree, the ADR wins and this spec should be fixed.
 
 ## 1. Purpose
