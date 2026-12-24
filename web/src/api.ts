@@ -25,6 +25,10 @@ export const WINDOW = 900
 export type Range = HistoryRange
 export const RANGE_SECONDS: Record<Range, number> = { '15m': 900, '1h': 3600, '6h': 21600, '24h': 86400, '7d': 604800 }
 
+/** "copying files, 40%" */
+export const backupStep = (b: { step: string | null; percent: number | null }) =>
+  [b.step && b.step[0].toLowerCase() + b.step.slice(1), b.percent !== null && `${b.percent}%`].filter(Boolean).join(', ')
+
 // ---------- requests ----------
 
 export class ApiError extends Error {}

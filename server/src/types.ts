@@ -148,6 +148,8 @@ export interface Usage {
 export interface Snapshot {
   generatedAt: number
   usage: Usage
+  /** Set only while a Backup is running. */
+  backupRunning: { step: string | null; percent: number | null } | null
   services: WatchedService[]
   groups: ServiceGroup[]
   alerts: Alert[]

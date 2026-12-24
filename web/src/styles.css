@@ -196,10 +196,12 @@ h1.page {
     'charts side';
 }
 .overview .a-usage { grid-area: usage; }
-.in-use { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); }
+.in-use { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s2) var(--s4); }
+.in-use > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); }
 .in-use .mark { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--ink-dim); }
 .in-use.on .mark { border-color: #7fa7c9; background: #7fa7c9; }
 .in-use.unsure .mark { border-style: dashed; }
+.in-use .mark.backup { border: 2px solid #b79ad6; background: #b79ad6; border-radius: 3px; }
 .overview .a-mimic { grid-area: mimic; }
 .overview .a-temps { grid-area: temps; }
 .overview .a-volumes { grid-area: volumes; }

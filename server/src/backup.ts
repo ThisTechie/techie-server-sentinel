@@ -37,6 +37,10 @@ export function backupStatus(): BackupStatus | null {
   return s?.version === 1 ? s : null
 }
 
+export function backupRunning(s = backupStatus()): { step: string | null; percent: number | null } | null {
+  return s?.phase === 'running' ? { step: s.step, percent: s.percent } : null
+}
+
 export function backupSettings(now = Date.now()): BackupSettings {
   const s = { ...DEFAULT_BACKUP_SETTINGS, ...readJson<Partial<BackupSettings>>(SETTINGS) }
   return { ...s, pausedUntil: s.pausedUntil && s.pausedUntil > now ? s.pausedUntil : null }

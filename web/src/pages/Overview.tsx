@@ -51,7 +51,7 @@ export default function Overview() {
   const memTotal = Math.round(parseFloat(hostInfo.ram)) || 37
   return (
     <div className="grid overview">
-      <InUse usage={snap.usage} />
+      <InUse usage={snap.usage} backup={snap.backupRunning} />
       <section className="panel a-mimic" aria-labelledby="h-mimic">
         <h2 id="h-mimic">Services <span className="aside">Select a service for its last check</span></h2>
         <Mimic snap={snap} />

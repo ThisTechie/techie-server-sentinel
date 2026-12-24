@@ -54,7 +54,9 @@ test('Backups: run now asks first when people are online', () => {
   assert.equal(b.backupView().runRequested, false)
   b.runBackupNow(true)
   assert.equal(b.backupView().runRequested, true)
-  publish({ phase: 'running' })
+  assert.equal(b.backupRunning(), null)
+  publish({ phase: 'running', step: 'Copying files', percent: 40 })
+  assert.deepEqual(b.backupRunning(), { step: 'Copying files', percent: 40 })
   assert.throws(() => b.runBackupNow(true), /already running/)
 })
 

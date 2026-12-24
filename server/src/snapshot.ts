@@ -1,4 +1,5 @@
 import { alertsView, snoozesView } from './alerts.ts'
+import { backupRunning } from './backup.ts'
 import { getSettings } from './db.ts'
 import { discordStatus } from './discord.ts'
 import { exposureState } from './exposure.ts'
@@ -21,6 +22,7 @@ export async function snapshot(): Promise<Snapshot> {
   return {
     generatedAt: Date.now(),
     usage: usageView(),
+    backupRunning: backupRunning(),
     services: servicesView(),
     groups: groupsView(),
     alerts: alertsView(),

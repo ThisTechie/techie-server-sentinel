@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ago, api, duration, NeedsConfirmation, type BackupSettings, type BackupView } from '../api'
+import { ago, api, backupStep, duration, NeedsConfirmation, type BackupSettings, type BackupView } from '../api'
 
 const NIGHTS = { Mon: 'Monday', Tue: 'Tuesday', Wed: 'Wednesday', Thu: 'Thursday', Fri: 'Friday', Sat: 'Saturday', Sun: 'Sunday' } as const
 const when = (ms: number) => new Date(ms).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
@@ -76,7 +76,7 @@ export function Backups() {
   const settled = [...keys, 'pausedUntil' as const].every((k) => s.settings[k] === view.settings[k])
 
   let now: ReactNode = 'Idle'
-  if (running) now = `Backing up: ${s.step?.toLowerCase()}${s.percent !== null ? `, ${s.percent}%` : ''}`
+  if (running) now = `Backing up: ${backupStep(s)}`
   else if (view.runRequested) now = 'Starting…'
   else if (s.phase === 'waiting') now = `Waiting for people to sign off (${s.activity?.players ?? 0} playing, ${s.activity?.streams ?? 0} watching). ${s.waitUntil ? `Starts by ${when(s.waitUntil)} at the latest.` : 'No time limit.'}`
   else if (paused) now = `Paused until ${when(paused)}`
