@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import http from 'node:http'
+import fs from 'node:fs'
 import net, { type AddressInfo } from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
 import { after, test } from 'node:test'
 
 const closers: (() => void)[] = []
@@ -32,6 +35,29 @@ const web = http.createServer((q, r) => {
   r.end(JSON.stringify(sessions))
 })
 closers.push(() => web.close())
+let games: unknown[] = []
+let sessionId = 0
+let logins = 0
+let password = 'right'
+const amp = http.createServer((q, r) => {
+  let text = ''
+  q.on('data', (d) => (text += d))
+  q.on('end', () => {
+    const b = JSON.parse(text)
+    if (q.url === '/API/Core/Login') {
+      logins++
+      return r.end(JSON.stringify(b.password === password ? { success: true, sessionID: `s${++sessionId}` } : { success: false, resultReason: 'Invalid username or password' }))
+    }
+    r.end(JSON.stringify(b.SESSIONID === `s${sessionId}` ? [{ AvailableInstances: games }] : { Title: 'Unauthorized Access', Message: 'no session' }))
+  })
+})
+closers.push(() => amp.close())
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sentinel-usage-'))
+closers.push(() => fs.rmSync(dir, { recursive: true, force: true }))
+process.env.SENTINEL_DB = path.join(dir, 'x.sqlite3')
+process.env.AMP_URL = `http://127.0.0.1:${await listen(amp)}`
+process.env.AMP_USER = 'sentinel'
+process.env.AMP_PASSWORD = 'right'
 process.env.JELLYFIN_URL = `http://127.0.0.1:${await listen(web)}`
 process.env.JELLYFIN_API_KEY = 'k'
 process.env.SENTINEL_MINECRAFT_PORTS = String(game)
@@ -52,13 +78,53 @@ test('Usage: a stream paused for over 30 minutes does not count', () => {
   assert.deepEqual(seen, { count: 3, names: ['ann', 'bo'] })
 })
 
-test('Usage: both together, and unreadable is not the same as nobody', async () => {
+const gameOf = (name: string, n: number | null, o = {}) => ({ FriendlyName: name, Module: 'GenericModule', Running: true, AppState: 20, Metrics: n === null ? {} : { 'Active Users': { RawValue: n, MaxValue: 16 } }, ...o })
+const { ampServers } = await import('./amp.ts')
+const shared = () => JSON.parse(fs.readFileSync(path.join(dir, 'usage.json'), 'utf8'))
+
+test('Usage: every AMP game counts, with names for Minecraft', async () => {
   sessions = [{ UserName: 'ann', NowPlayingItem: {} }]
+  games = [
+    { InstanceName: 'ADS01', Module: 'ADS', Running: true, Metrics: { 'Active Users': { RawValue: 9 } } },
+    gameOf('Valheim', 2),
+    gameOf('Craft', 3, { Module: 'Minecraft', ApplicationEndpoints: [{ Endpoint: `0.0.0.0:${game}` }] }),
+    gameOf('Empty', 0),
+    gameOf('Off', 5, { Running: false }),
+  ]
   await u.checkUsage()
-  assert.equal(u.usageView().players?.count, 3)
+  assert.deepEqual(u.usageView().servers, [{ name: 'Valheim', count: 2, names: [] }, { name: 'Craft', count: 3, names: ['Alex', '.Steve_2'] }])
   assert.deepEqual(u.usageView().viewers, { count: 1, names: ['ann'] })
+  assert.deepEqual({ ...shared(), at: 0 }, { players: 5, streams: 1, at: 0 })
+
+  games = [gameOf('Empty', 0)]
+  await u.checkUsage()
+  assert.deepEqual(u.usageView().servers, [])
+  assert.equal(logins, 1) // the session is reused
+})
+
+test('Usage: unreadable is not the same as nobody', async () => {
+  games = [gameOf('Odd', null)]
   sessions = { nonsense: true }
   await u.checkUsage()
+  assert.equal(u.usageView().servers, null)
   assert.equal(u.usageView().viewers, null)
-  assert.equal(u.usageView().players?.count, 3)
+  assert.deepEqual({ ...shared(), at: 0 }, { players: null, streams: null, at: 0 })
+})
+
+test('Usage: signs in again when the session ends, and does not hammer a wrong password', async () => {
+  games = [gameOf('Valheim', 1)]
+  sessionId++
+  await u.checkUsage()
+  assert.equal(u.usageView().servers?.[0].count, 1)
+  assert.equal(logins, 2)
+  await ampServers(Date.now() + 9 * 60_000)
+  assert.equal(logins, 2)
+  await ampServers(Date.now() + 11 * 60_000) // to pick up new permissions
+  assert.equal(logins, 3)
+  password = 'changed'
+  sessionId++
+  for (let i = 0; i < 3; i++) await u.checkUsage()
+  assert.equal(logins, 4)
+  // AMP is out of reach, but the Minecraft server still answers for itself.
+  assert.deepEqual(u.usageView().servers?.map((s) => [s.name, s.count]), [['Minecraft', 3]])
 })

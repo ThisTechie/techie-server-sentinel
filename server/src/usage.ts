@@ -1,15 +1,18 @@
+import fs from 'node:fs'
 import net from 'node:net'
+import path from 'node:path'
+import { ampConfigured, ampServers } from './amp.ts'
 import { ENV } from './config.ts'
 import type { Usage, UsageCount } from './types.ts'
 import { errMsg, fetchJson, log } from './util.ts'
 
-// Who is using the Host right now: Minecraft players and Jellyfin viewers (spec §10).
+// Who is using the Host right now: players on AMP's game servers and Jellyfin viewers (spec §10).
 
 const MAX_REPLY = 1_000_000
 /** The same rule as the backup service's Smart Delay. */
 const PAUSED_MS = 30 * 60_000
 
-let state: Usage = { players: null, viewers: null, checkedAt: null }
+let state: Usage = { servers: null, amp: ampConfigured(), viewers: null, checkedAt: null }
 export const usageView = (): Usage => state
 
 function varint(n: number): Buffer {
@@ -103,17 +106,47 @@ export function viewersOf(sessions: Session[], now = Date.now()): UsageCount {
   return { count: on.length, names: [...new Set(on.map((s) => s.UserName).filter((n): n is string => !!n))] }
 }
 
-/** Adds up the servers that answered. Null when one is there but could not be read and nobody else is on. */
-async function players(): Promise<UsageCount | null> {
+type Servers = NonNullable<Usage['servers']>
+
+/** Without AMP: every Minecraft server on the usual ports. Null when one is there but could not be read and nobody else is on. */
+async function minecraftServers(): Promise<Servers | null> {
   const [from, to] = ENV.minecraftPorts
   const all = await Promise.allSettled(Array.from({ length: to - from + 1 }, (_, i) => minecraftPlayers(from + i)))
-  const sum: UsageCount = { count: 0, names: [] }
-  for (const r of all)
-    if (r.status === 'fulfilled' && r.value) {
-      sum.count += r.value.count
-      sum.names.push(...r.value.names)
-    }
-  return sum.count === 0 && all.some((r) => r.status === 'rejected') ? null : sum
+  const on = all.flatMap((r) => (r.status === 'fulfilled' && r.value?.count ? [{ name: 'Minecraft', ...r.value }] : []))
+  return !on.length && all.some((r) => r.status === 'rejected') ? null : on
+}
+
+/** With AMP: every game it runs. */
+async function ampGames(): Promise<Servers | null> {
+  const all = await ampServers()
+  const on = await Promise.all(
+    all.filter((s) => s.players).map(async (s) => {
+      const seen = s.minecraftPort ? await minecraftPlayers(s.minecraftPort).catch(() => null) : null
+      return { name: s.name, count: s.players!, names: (seen?.names ?? []).slice(0, s.players!) }
+    }),
+  )
+  return !on.length && all.some((s) => s.players === null) ? null : on
+}
+
+async function servers(): Promise<Servers | null> {
+  if (!ampConfigured()) return minecraftServers()
+  try {
+    const on = await ampGames()
+    warnOnce('AMP', null)
+    return on
+  } catch (e) {
+    warnOnce('AMP', e)
+    // Finding someone is still certain; finding nobody is not, as other games were not checked.
+    const on = await minecraftServers()
+    return on?.length ? on : null
+  }
+}
+
+const failing = new Set<string>()
+function warnOnce(what: string, e: unknown): void {
+  if (!e) return void failing.delete(what)
+  if (!failing.has(what)) log.warn(`${what} could not say who is on:`, errMsg(e))
+  failing.add(what)
 }
 
 async function viewers(): Promise<UsageCount | null> {
@@ -121,21 +154,19 @@ async function viewers(): Promise<UsageCount | null> {
   return viewersOf(await fetchJson<Session[]>(`${ENV.jellyfinUrl}/Sessions`, { headers: { Authorization: `MediaBrowser Token="${ENV.jellyfinKey}"` } }, 8000))
 }
 
-let jellyfinFailed = false
+/** The backup service reads this for its Smart Delay, so it needs no AMP account of its own (ADR-0007). */
+const SHARED = path.join(path.dirname(ENV.dbPath), 'usage.json')
+
 export async function checkUsage(): Promise<void> {
-  const [p, v] = await Promise.all([
-    players(),
+  const [on, watching] = await Promise.all([
+    servers(),
     viewers().then(
-      (x) => {
-        jellyfinFailed = false
-        return x
-      },
-      (e) => {
-        if (!jellyfinFailed) log.warn('Jellyfin viewers could not be read:', errMsg(e))
-        jellyfinFailed = true
-        return null
-      },
+      (v) => (warnOnce('Jellyfin', null), v),
+      (e) => (warnOnce('Jellyfin', e), null),
     ),
   ])
-  state = { players: p, viewers: v, checkedAt: Date.now() }
+  state = { servers: on, amp: ampConfigured(), viewers: watching, checkedAt: Date.now() }
+  const shared = { players: on && on.reduce((n, s) => n + s.count, 0), streams: watching?.count ?? null, at: state.checkedAt }
+  fs.writeFileSync(`${SHARED}.tmp`, JSON.stringify(shared))
+  fs.renameSync(`${SHARED}.tmp`, SHARED)
 }

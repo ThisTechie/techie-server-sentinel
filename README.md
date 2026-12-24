@@ -64,6 +64,15 @@ Sentinel follows Requests from Seerr through qBittorrent to Jellyfin, on the Med
 
 The first run with `SEERR_API_KEY` set marks every Request already decided as backlog: shown on the page, with no Alerts or messages.
 
+## Players
+
+Overview shows whether anyone is watching Jellyfin or playing on an AMP server, and Backups can wait for them. AMP only tells a signed-in account, so create one for Sentinel:
+
+1. In AMP, add a user such as `sentinel` with a password of its own and two-factor sign-in off. Under its permissions, All Instances, allow only Manage for each game server. Do the same for every server you add later.
+2. Put its name and password in `.env` as `AMP_USER` and `AMP_PASSWORD`, then restart Sentinel.
+
+Without the account, only Minecraft servers are counted. A few AMP games don't report players at all.
+
 ## Development
 
 ```sh

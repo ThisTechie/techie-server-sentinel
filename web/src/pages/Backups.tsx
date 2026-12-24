@@ -78,7 +78,7 @@ export function Backups() {
   let now: ReactNode = 'Idle'
   if (running) now = `Backing up: ${s.step?.toLowerCase()}${s.percent !== null ? `, ${s.percent}%` : ''}`
   else if (view.runRequested) now = 'Starting…'
-  else if (s.phase === 'waiting') now = `Waiting for people to sign off (${s.activity?.players ?? 0} on Minecraft, ${s.activity?.streams ?? 0} watching). ${s.waitUntil ? `Starts by ${when(s.waitUntil)} at the latest.` : 'No time limit.'}`
+  else if (s.phase === 'waiting') now = `Waiting for people to sign off (${s.activity?.players ?? 0} playing, ${s.activity?.streams ?? 0} watching). ${s.waitUntil ? `Starts by ${when(s.waitUntil)} at the latest.` : 'No time limit.'}`
   else if (paused) now = `Paused until ${when(paused)}`
 
   return (
@@ -151,7 +151,7 @@ export function Backups() {
       <label className="field">
         <span>Smart delay</span>
         <span className="toggle"><input type="checkbox" checked={draft.smartDelay} onChange={(e) => set({ smartDelay: e.target.checked })} /> Wait until nobody is playing or watching</span>
-        <span className="hint">Checks Minecraft players and Jellyfin streams. Starts once everyone has been gone for 10 minutes.</span>
+        <span className="hint">Checks game servers and Jellyfin streams. Starts once everyone has been gone for 10 minutes.</span>
       </label>
       {draft.smartDelay && (
         <Row label="Longest wait" hint={draft.maxDelayHours === null ? 'Waits as long as it takes. You still get an alert if the backup becomes overdue.' : undefined}>

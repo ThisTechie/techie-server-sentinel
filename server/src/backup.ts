@@ -79,7 +79,7 @@ export function pauseBackups(days: unknown, now = Date.now()): void {
 
 export function peopleOnline(s: BackupStatus | null): string | null {
   const { players, streams } = s?.activity ?? {}
-  const parts = [players ? `${players} on Minecraft` : '', streams ? `${streams} watching Jellyfin` : ''].filter(Boolean)
+  const parts = [players ? `${players} on game servers` : '', streams ? `${streams} watching Jellyfin` : ''].filter(Boolean)
   return parts.length ? parts.join(' and ') : null
 }
 

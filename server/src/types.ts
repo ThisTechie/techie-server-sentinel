@@ -137,7 +137,10 @@ export interface UsageCount {
 
 /** Who is using the Host. Null means it could not be read. */
 export interface Usage {
-  players: UsageCount | null
+  /** Game servers with someone on. */
+  servers: ({ name: string } & UsageCount)[] | null
+  /** False when Sentinel has no AMP account, so it can only ask Minecraft servers. */
+  amp: boolean
   viewers: UsageCount | null
   checkedAt: number | null
 }

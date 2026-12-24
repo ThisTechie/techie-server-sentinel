@@ -45,7 +45,11 @@ export const ENV = {
   qbitPassword: env('QBITTORRENT_PASSWORD'),
   jellyfinUrl: env('JELLYFIN_URL', 'http://127.0.0.1:8096'),
   jellyfinKey: env('JELLYFIN_API_KEY'),
-  /** The ports AMP gives its Minecraft servers, first and last. */
+  /** AMP's panel, and an account that may only view its instances. */
+  ampUrl: env('AMP_URL', 'http://127.0.0.1:8080').replace(/\/+$/, ''),
+  ampUser: env('AMP_USER'),
+  ampPassword: env('AMP_PASSWORD'),
+  /** Without an AMP account: the ports to look for Minecraft servers on, first and last. */
   minecraftPorts: portRange(env('SENTINEL_MINECRAFT_PORTS', '25565-25580')),
   /** Where Linux describes running processes. Only tests change it. */
   procDir: env('SENTINEL_PROC_DIR', '/proc'),

@@ -50,7 +50,7 @@ test('Backups: settings are checked, and a save keeps the pause', () => {
 
 test('Backups: run now asks first when people are online', () => {
   publish({ activity: { players: 2, streams: 1, at: now } })
-  assert.throws(() => b.runBackupNow(false), /2 on Minecraft and 1 watching Jellyfin/)
+  assert.throws(() => b.runBackupNow(false), /2 on game servers and 1 watching Jellyfin/)
   assert.equal(b.backupView().runRequested, false)
   b.runBackupNow(true)
   assert.equal(b.backupView().runRequested, true)
@@ -63,7 +63,7 @@ test('Backups: alerts', () => {
   assert.deepEqual(values({}), [])
   assert.deepEqual(values({}, now + 2 * DAY), ['Last good backup 3 days ago'])
   assert.deepEqual(values({ lastSuccess: null, lastError: { at: now, message: 'The Synology is not mounted' } }, now + 2 * DAY), ['No backup has succeeded yet. The Synology is not mounted'])
-  assert.deepEqual(values({ phase: 'waiting', activity: { players: 2, streams: 0, at: now } }, now + 2 * DAY), ['Last good backup 3 days ago. Smart delay is waiting for 2 on Minecraft'])
+  assert.deepEqual(values({ phase: 'waiting', activity: { players: 2, streams: 0, at: now } }, now + 2 * DAY), ['Last good backup 3 days ago. Smart delay is waiting for 2 on game servers'])
   const paused = { paused: true, settings: { ...b.DEFAULT_BACKUP_SETTINGS, pausedUntil: now + 5 * DAY } }
   assert.deepEqual(values(paused, now + 4 * DAY), [])
   assert.deepEqual(b.backupHits(status({ damage: 'pack' }), now)!.map((h) => h.severity), ['Critical'])
