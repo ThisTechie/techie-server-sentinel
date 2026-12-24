@@ -2,6 +2,7 @@ import { Link, NavLink, Route, Routes } from 'react-router-dom'
 import { Lamp } from './components'
 import { rollup, useLive, useSnapshot } from './api'
 import Alerts from './pages/Alerts'
+import Media from './pages/Media'
 import Metrics from './pages/Metrics'
 import Overview from './pages/Overview'
 import Services from './pages/Services'
@@ -42,6 +43,7 @@ const NAV = [
   ['/', 'Overview'],
   ['/metrics', 'Metrics'],
   ['/services', 'Services'],
+  ['/media', 'Media'],
   ['/alerts', 'Alerts'],
   ['/updates', 'Updates'],
   ['/settings', 'Settings'],
@@ -61,6 +63,7 @@ export default function App() {
           <Route path="/" element={<Overview />} />
           <Route path="/metrics" element={<Metrics />} />
           <Route path="/services" element={<Services />} />
+          <Route path="/media" element={<Media />} />
           <Route path="/alerts" element={<Alerts />} />
           <Route path="/updates" element={<Updates />} />
           <Route path="/settings" element={<Settings />} />

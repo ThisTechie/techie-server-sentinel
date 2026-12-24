@@ -232,7 +232,13 @@ export interface Settings {
     reportsChannelId: string
     statusChannelId: string
     operatorUserId: string
+    requestsChannelId: string
+    /** The Media Board's channel, in any Guild Sentinel is in. Empty turns the board off. */
+    mediaBoardChannelId: string
   }
+  /** Which services the bot's Discord presence follows. */
+  presence: PresenceScope
+  media: MediaSettings
   reports: {
     daily: boolean
     dailyTime: string
@@ -256,12 +262,112 @@ export interface Settings {
   }
 }
 
+export type PresenceScope = 'media' | 'all' | 'off'
+
 export type ReportSection = 'uptime' | 'alerts' | 'peaks' | 'storage' | 'updates'
 
 export interface SettingsPayload {
   settings: Settings
   rules: RuleInfo[]
   discordChannels: { id: string; name: string }[]
-  discordGuilds: { id: string; name: string }[]
+  discordGuilds: { id: string; name: string; channels: { id: string; name: string; canPost: boolean }[] }[]
+  mediaConfigured: boolean
   access: { address: string; login: string; botTokenSet: boolean; deadmanSet: boolean; deadmanLastPing: number | null }
+}
+
+// ---------- media requests (docs/spec.md §16) ----------
+
+export type MediaKind = 'movie' | 'tv'
+export type MediaStage = 'pending' | 'approved' | 'waiting' | 'queued' | 'downloading' | 'transferring' | 'ready' | 'denied' | 'removed'
+export type MediaQuality = '1080p' | '4k' | 'any'
+export type SizeRating = 'Light' | 'Heavy' | 'Too big'
+
+export interface MediaSettings {
+  /** Post new Requests to the requests channel. */
+  approvals: boolean
+  /** Send Request Trackers and Ready Notices. */
+  messages: boolean
+  /** Share of free space above which a Request is Heavy, and Too big. */
+  heavyPct: number
+  tooBigPct: number
+  /** Seerr user id to Discord user id. */
+  requesters: Record<string, string>
+}
+
+export interface SizeSummary {
+  headline: string
+  /** For example "about 385 GB in 1080p, 320 GB free". Null when the length is unknown. */
+  detail: string | null
+  rating: SizeRating | null
+  /** Button labels, such as "385 GB". */
+  gb1080: string | null
+  gb4k: string | null
+  /** Qualities that need the Operator to confirm. */
+  confirm: MediaQuality[]
+}
+
+export interface MediaProblem {
+  rule: string
+  name: string
+  detail: string
+  since: number
+}
+
+export interface MediaRequestView {
+  id: number
+  type: MediaKind
+  title: string
+  year: string | null
+  poster: string | null
+  seasons: number[]
+  requester: string
+  createdAt: number
+  stage: MediaStage
+  stageLabel: string
+  progress: number | null
+  /** Shows only: how many episodes are in Jellyfin, and how many have aired. */
+  episodes: { have: number; aired: number; total: number } | null
+  size: SizeSummary | null
+  missingProfiles: MediaQuality[]
+  problems: MediaProblem[]
+  links: { name: string; url: string }[]
+}
+
+export interface TorrentView {
+  hash: string
+  name: string
+  progress: number
+  downBps: number
+  upBps: number
+  etaSeconds: number | null
+  sizeBytes: number
+  state: string
+  bad: boolean
+  request: { id: number; title: string; requester: string } | null
+}
+
+export interface MediaSource {
+  id: 'seerr' | 'radarr' | 'sonarr' | 'qbittorrent' | 'jellyfin'
+  name: string
+  configured: boolean
+  error: string | null
+}
+
+export interface MediaView {
+  configured: boolean
+  polledAt: number | null
+  sources: MediaSource[]
+  freeBytes: number | null
+  pending: MediaRequestView[]
+  problems: MediaRequestView[]
+  inProgress: MediaRequestView[]
+  torrents: TorrentView[]
+}
+
+export interface MediaRequester {
+  id: number
+  name: string
+  discordId: string
+  /** Null until Sentinel has tried to message them. */
+  reachable: boolean | null
 }

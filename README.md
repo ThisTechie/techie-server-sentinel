@@ -1,6 +1,6 @@
 # Techie Server Sentinel
 
-Watches a home server (the Host): hardware, temperatures, Watched Services, storage, updates and Tailscale Funnel exposure. It reports through a Dashboard (tailnet only) and its own Discord bot. It only observes; it never changes the Host.
+Watches a home server (the Host): hardware, temperatures, Watched Services, storage, updates and Tailscale Funnel exposure. It reports through a Dashboard (tailnet only) and its own Discord bot. It also follows media Requests from Seerr to Jellyfin. It only observes, with one exception: the Operator can approve or deny Seerr Requests through it (ADR-0006).
 
 - Design: [docs/spec.md](docs/spec.md), language: [CONTEXT.md](CONTEXT.md), decisions: [docs/adr/](docs/adr/)
 - Dashboard: https://your-host.your-tailnet.ts.net:8445 (set by SENTINEL_TAILNET_NAME)
@@ -43,6 +43,26 @@ Never use `tailscale funnel` for this port. If Funnel ever publishes it, Sentine
 1. Create an application at https://discord.com/developers/applications, add a bot, and copy its token into `.env` as `DISCORD_TOKEN`.
 2. Invite it with the `bot` and `applications.commands` scopes and the Send Messages, Embed Links and Read Message History permissions.
 3. Restart Sentinel, then in Settings, Notifications, pick the Guild, save, then pick the Alerts, Reports and Status Board channels and enter your Discord user ID.
+
+## Media requests
+
+Sentinel follows Requests from Seerr through qBittorrent to Jellyfin, on the Media page and in Discord ([spec §16](docs/spec.md)).
+
+1. Add these to `.env`:
+
+   | Setting | Where to find it |
+   |---|---|
+   | `SEERR_API_KEY` | Seerr: Settings, General |
+   | `RADARR_API_KEY`, `SONARR_API_KEY` | Each app: Settings, General, Security |
+   | `JELLYFIN_API_KEY` | Jellyfin: Dashboard, API Keys. Create one for Sentinel |
+   | `QBITTORRENT_USER`, `QBITTORRENT_PASSWORD` | Your qBittorrent Web UI sign-in |
+
+2. Create a requests channel in your Guild, restart Sentinel, then pick the channel in Settings, Media requests.
+3. Create a separate Guild for Requesters. Invite Sentinel and each Requester. To show them the Media Board, give Sentinel View Channel, Send Messages and Embed Links in one channel there, then pick it in Settings, Media requests.
+4. In Settings, Media requests, enter each person's Discord user ID, press Send test message, and save.
+5. Optional: in Seerr's Radarr and Sonarr settings, change the default quality from `Any` to `HD-1080p`. Requests that Seerr approves by itself, such as an admin's, use that default.
+
+The first run with `SEERR_API_KEY` set marks every Request already decided as backlog: shown on the page, with no Alerts or messages.
 
 ## Development
 

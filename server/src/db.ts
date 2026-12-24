@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS update_snapshots (ts INTEGER NOT NULL, source TEXT NO
 CREATE TABLE IF NOT EXISTS volume_samples (mount TEXT NOT NULL, ts INTEGER NOT NULL, free_bytes INTEGER NOT NULL, total_bytes INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS volume_samples_mount_ts ON volume_samples (mount, ts);
 CREATE TABLE IF NOT EXISTS metric_minutes (ts INTEGER PRIMARY KEY, json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS media_requests (id INTEGER PRIMARY KEY, closed_at INTEGER, updated_at INTEGER NOT NULL, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `)
 
@@ -134,6 +135,7 @@ export function prune(now = Date.now()): void {
   db.prepare('DELETE FROM alerts WHERE resolved_at IS NOT NULL AND resolved_at < ?').run(now - 365 * day)
   db.prepare('DELETE FROM update_snapshots WHERE ts < ?').run(now - 90 * day)
   db.prepare('DELETE FROM volume_samples WHERE ts < ?').run(now - 90 * day)
+  db.prepare('DELETE FROM media_requests WHERE closed_at IS NOT NULL AND closed_at < ?').run(now - 365 * day)
   db.prepare('DELETE FROM snoozes WHERE until < ?').run(now)
   db.prepare('DELETE FROM metric_minutes WHERE ts < ?').run(Math.floor((now - 8 * day) / 1000))
 }

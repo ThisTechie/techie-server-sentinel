@@ -27,6 +27,26 @@ export const ENV = {
   ramClock: env('SENTINEL_RAM_CLOCK', '3200 MT/s'),
   thistechieHealthz: env('THISTECHIE_HEALTHZ_URL', 'http://127.0.0.1:8787/healthz'),
   downloaderHealthz: env('DOWNLOADER_HEALTHZ_URL', 'http://127.0.0.1:8447/healthz'),
+  // Media requests (spec §16). Each app is read only when its credentials are set.
+  seerrUrl: env('SEERR_URL', 'http://127.0.0.1:5055'),
+  seerrKey: env('SEERR_API_KEY'),
+  radarrUrl: env('RADARR_URL', 'http://127.0.0.1:7878'),
+  radarrKey: env('RADARR_API_KEY'),
+  sonarrUrl: env('SONARR_URL', 'http://127.0.0.1:8989'),
+  sonarrKey: env('SONARR_API_KEY'),
+  qbitUrl: env('QBITTORRENT_URL', 'http://127.0.0.1:18080'),
+  qbitUser: env('QBITTORRENT_USER'),
+  qbitPassword: env('QBITTORRENT_PASSWORD'),
+  jellyfinUrl: env('JELLYFIN_URL', 'http://127.0.0.1:8096'),
+  jellyfinKey: env('JELLYFIN_API_KEY'),
+  /** Where Linux describes running processes. Only tests change it. */
+  procDir: env('SENTINEL_PROC_DIR', '/proc'),
+  stagingDir: env('SENTINEL_STAGING_DIR', '/opt/servarr/downloads'),
+  // Addresses the Operator's browser can open, for links.
+  jellyfinLink: env('JELLYFIN_LINK', `https://${env('SENTINEL_TAILNET_NAME', 'localhost')}/jellyfin`).replace(/\/+$/, ''),
+  seerrLink: env('SEERR_LINK', `http://${env('SENTINEL_TAILNET_NAME', 'localhost')}:5055`),
+  radarrLink: env('RADARR_LINK', `http://${env('SENTINEL_TAILNET_NAME', 'localhost')}:7878`),
+  sonarrLink: env('SONARR_LINK', `http://${env('SENTINEL_TAILNET_NAME', 'localhost')}:8989`),
   ipEchoUrl: env('SENTINEL_IP_ECHO_URL', 'https://api.ipify.org'),
 }
 
@@ -54,6 +74,12 @@ export const RULES: (RuleInfo & Omit<RuleSetting, 'id' | 'enabled' | 'mention'>)
   { id: 'firmware_update', name: 'Firmware update available', condition: 'any', unit: null, severity: 'Info', threshold: null, holdSeconds: 0 },
   { id: 'public_exposure', name: 'Unapproved Public Exposure', condition: 'Funnel publishes something not approved', unit: null, severity: 'Critical', threshold: null, holdSeconds: 0 },
   { id: 'netdata_down', name: 'Netdata unreachable', condition: 'no metrics', unit: null, severity: 'Critical', threshold: null, holdSeconds: 120 },
+  { id: 'request_failed', name: 'Request Failed', condition: 'Seerr could not hand it to Radarr or Sonarr', unit: null, severity: 'Warning', threshold: null, holdSeconds: 0 },
+  { id: 'request_stalled', name: 'Request Stalled', condition: 'released, but nothing in qBittorrent after {t} h', unit: 'h', severity: 'Warning', threshold: 6, holdSeconds: 0 },
+  { id: 'request_no_progress', name: 'Request Blocked: no progress', condition: 'a download has not advanced for {t} h', unit: 'h', severity: 'Warning', threshold: 12, holdSeconds: 0 },
+  { id: 'request_download_error', name: 'Request Blocked: download error', condition: 'qBittorrent reports an error for {t} min', unit: 'min', severity: 'Warning', threshold: 10, holdSeconds: 0 },
+  { id: 'request_transfer', name: 'Request Blocked: transfer', condition: 'cannot be copied to the Synology for {t} min', unit: 'min', severity: 'Warning', threshold: 30, holdSeconds: 0 },
+  { id: 'request_not_in_jellyfin', name: 'Request Blocked: not in Jellyfin', condition: 'on the Synology but not in Jellyfin after {t} h', unit: 'h', severity: 'Warning', threshold: 2, holdSeconds: 0 },
 ]
 
 export const RULE_INFO: RuleInfo[] = RULES.map(({ id, name, condition, unit }) => ({ id, name, condition, unit }))
@@ -63,7 +89,9 @@ export const DEFAULT_SETTINGS: Settings = {
   mentionPolicy: { Info: false, Warning: false, Critical: true },
   reminderMinutes: 30,
   resolvedMessages: true,
-  discord: { guildId: '', alertsChannelId: '', reportsChannelId: '', statusChannelId: '', operatorUserId: '' },
+  discord: { guildId: '', alertsChannelId: '', reportsChannelId: '', statusChannelId: '', operatorUserId: '', requestsChannelId: '', mediaBoardChannelId: '' },
+  presence: 'media',
+  media: { approvals: true, messages: true, heavyPct: 25, tooBigPct: 75, requesters: {} },
   reports: {
     daily: true,
     dailyTime: '09:00',
@@ -139,6 +167,7 @@ export function mergeSettings(stored: Partial<Settings> | null): Settings {
     rules,
     mentionPolicy: { ...d.mentionPolicy, ...stored.mentionPolicy },
     discord: { ...d.discord, ...stored.discord },
+    media: { ...d.media, ...stored.media },
     reports: { ...d.reports, ...stored.reports, sections: { ...d.reports.sections, ...stored.reports?.sections } },
     groups: stored.groups?.length ? stored.groups : d.groups,
     services: { ...d.services, ...stored.services },

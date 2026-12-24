@@ -1,23 +1,32 @@
 import {
   ActionRowBuilder,
+  ActivityType,
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
   Client,
+  DiscordAPIError,
   EmbedBuilder,
   Events,
   GatewayIntentBits,
+  PermissionFlagsBits,
+  RESTJSONErrorCodes,
   SlashCommandBuilder,
   type ChatInputCommandInteraction,
+  type Guild,
   type Interaction,
   type TextChannel,
 } from 'discord.js'
 import { acknowledge, getAlert, onAlertEvent, openAlerts, setDiscordMessage, snooze, toAlert, type AlertEvent, type AlertRow } from './alerts.ts'
 import { ENV, RULES } from './config.ts'
-import { getSettings, kvGet, kvSet } from './db.ts'
+import { getSettings, kvGet, kvSet, onSettings } from './db.ts'
+import { onMediaButton, onMediaModal, syncMedia, testPayload, type EditResult, type Messenger, type Payload, type SendResult } from './discordMedia.ts'
+import { exposureState } from './exposure.ts'
 import { ring } from './live.ts'
+import { mediaLinks, onMedia, setReachable } from './media.ts'
+import { mediaStatus, presenceFor, syncBoard, type BoardPort, type BoardRef, type BoardSection, type MediaStatus } from './mediaBoard.ts'
 import { buildReport, type Report, type ReportKind } from './reports.ts'
-import { servicesView } from './services.ts'
+import { onServiceChange, SERVICES, servicesView, state as serviceState } from './services.ts'
 import { groupsView } from './snapshot.ts'
 import type { Severity, Status } from './types.ts'
 import { rebootRequiredSince, updatesView } from './updates.ts'
@@ -36,17 +45,22 @@ export function discordStatus(): { connected: boolean; guildName: string | null 
   return { connected: ready, guildName: (ready && gid && client?.guilds.cache.get(gid)?.name) || null }
 }
 
-export function discordGuilds(): { id: string; name: string }[] {
-  return ready && client ? client.guilds.cache.map((g) => ({ id: g.id, name: g.name })) : []
+export function discordGuilds(): { id: string; name: string; channels: { id: string; name: string; canPost: boolean }[] }[] {
+  return ready && client ? client.guilds.cache.map((g) => ({ id: g.id, name: g.name, channels: textChannels(g) })) : []
+}
+
+const POST = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks]
+
+function textChannels(g: Guild) {
+  return [...g.channels.cache.values()]
+    .filter((c): c is TextChannel => c.type === ChannelType.GuildText)
+    .sort((a, b) => a.position - b.position)
+    .map((c) => ({ id: c.id, name: c.name, canPost: !!(g.members.me && c.permissionsFor(g.members.me).has(POST)) }))
 }
 
 export function discordChannels(guildId: string): { id: string; name: string }[] {
   const g = ready && guildId ? client?.guilds.cache.get(guildId) : undefined
-  if (!g) return []
-  return g.channels.cache
-    .filter((c) => c.type === ChannelType.GuildText)
-    .sort((a, b) => ('position' in a && 'position' in b ? a.position - b.position : 0))
-    .map((c) => ({ id: c.id, name: c.name }))
+  return g ? textChannels(g).map(({ id, name }) => ({ id, name })) : []
 }
 
 async function channel(id: string): Promise<TextChannel | null> {
@@ -75,6 +89,8 @@ function alertEmbed(a: AlertRow, note?: string): EmbedBuilder {
     .setURL(`${DASHBOARD}/alerts`)
     .setTimestamp(a.started_at)
     .setFooter({ text: `Alert #${a.id}${a.acked_at ? ' · Acknowledged' : ''}` })
+  const links = a.rule.startsWith('request_') ? mediaLinks(Number(a.subject_key)) : []
+  if (links.length) e.addFields({ name: 'Open in', value: links.map((l) => `[${l.name}](${l.url})`).join(' · ') })
   return e
 }
 
@@ -163,6 +179,99 @@ async function updateStatusBoard(): Promise<void> {
   const existing = id ? await ch.messages.fetch(id).catch(() => null) : null
   if (existing) await existing.edit({ embeds: [statusEmbed()] })
   else kvSet(key, (await ch.send({ embeds: [statusEmbed()] })).id)
+}
+
+// ---------- Media Board and presence ----------
+
+const BOARD_KEY = 'discord.mediaBoard'
+const STATUS_WORD: Record<Status, string> = { up: 'Up', degraded: 'Degraded', down: 'Down', unknown: 'Unknown' }
+
+function currentMediaStatus(): MediaStatus {
+  const ex = exposureState()
+  const serves = (name: string) => ex.exposures.some((e) => e.serves === name)
+  const published = ex.checkedAt && !ex.error ? { jellyfin: serves('Jellyfin'), seerr: serves('Seerr') } : null
+  return mediaStatus((id) => serviceState.get(id)?.status ?? 'unknown', published)
+}
+
+function mediaBoardEmbed(m: MediaStatus): EmbedBuilder {
+  const field = (name: string, s: BoardSection) => ({
+    name: `${LAMP[s.status]} ${name}`,
+    value: [s.summary, '', ...s.parts.map((p) => `${LAMP[p.status]} ${p.name}${p.status === 'up' ? '' : ` · ${STATUS_WORD[p.status]}`}`)].join('\n'),
+    inline: true,
+  })
+  const color: Record<Status, number> = { up: COLOR.Resolved, degraded: COLOR.Warning, down: COLOR.Critical, unknown: 0x8e8e93 }
+  return new EmbedBuilder()
+    .setTitle(`Media server: ${STATUS_WORD[m.status]}`)
+    .setDescription(`Checked <t:${Math.floor(Date.now() / 1000)}:R>. If that is more than a few minutes ago, the whole server may be offline.`)
+    .setColor(color[m.status])
+    .addFields(field('Watching on Jellyfin', m.watching), field('Requesting on Seerr', m.requesting))
+}
+
+function boardPort(m: MediaStatus): BoardPort {
+  const attempt = async (what: string, f: () => Promise<unknown>) => {
+    try {
+      await f()
+      return 'ok' as const
+    } catch (e) {
+      if (e instanceof DiscordAPIError && (e.code === RESTJSONErrorCodes.UnknownMessage || e.code === RESTJSONErrorCodes.UnknownChannel)) return 'gone' as const
+      log.warn(`Media Board ${what} failed:`, errMsg(e))
+      return 'retry' as const
+    }
+  }
+  const messages = async (ref: BoardRef) => {
+    const ch = await client!.channels.fetch(ref.channelId)
+    if (ch?.type !== ChannelType.GuildText) throw new Error('its channel is not a text channel')
+    return ch.messages
+  }
+  return {
+    async send(channelId) {
+      const msg = await (await channel(channelId))?.send({ embeds: [mediaBoardEmbed(m)] })
+      return msg ? { channelId, messageId: msg.id } : null
+    },
+    edit: (ref) => attempt('edit', async () => (await messages(ref)).edit(ref.messageId, { embeds: [mediaBoardEmbed(m)] })),
+    remove: (ref) => attempt('removal', async () => (await messages(ref)).delete(ref.messageId)),
+  }
+}
+
+let shownPresence = ''
+function updatePresence(m: MediaStatus): void {
+  const p = presenceFor(getSettings().presence, m, SERVICES.map((d) => ({ name: d.name, status: serviceState.get(d.id)?.status ?? 'unknown' })))
+  const key = JSON.stringify(p)
+  if (key === shownPresence || !client?.user) return
+  client.user.setPresence({ status: p.status, activities: p.text ? [{ type: ActivityType.Custom, name: 'Status', state: p.text }] : [] })
+  shownPresence = key
+  log.info(`Discord presence: ${p.status}${p.text ? `, "${p.text}"` : ''}`)
+}
+
+/** One refresh at a time, so two changes at once cannot post two boards. */
+let refreshing = false
+let refreshAgain = false
+async function refreshMedia(): Promise<void> {
+  if (!ready) return
+  if (refreshing) return void (refreshAgain = true)
+  refreshing = true
+  try {
+    const m = currentMediaStatus()
+    updatePresence(m)
+    await syncBoard(getSettings().discord.mediaBoardChannelId, kvGet<BoardRef>(BOARD_KEY), boardPort(m), (ref) => kvSet(BOARD_KEY, ref))
+  } catch (e) {
+    log.warn('Media Board update failed:', errMsg(e))
+  } finally {
+    refreshing = false
+    if (refreshAgain) {
+      refreshAgain = false
+      refreshSoon()
+    }
+  }
+}
+
+/** Services often change together, such as gluetun and qbittorrent, so wait for the rest. */
+let refreshTimer: NodeJS.Timeout | null = null
+function refreshSoon(ms = 2000): void {
+  refreshTimer ??= setTimeout(() => {
+    refreshTimer = null
+    void refreshMedia()
+  }, ms)
 }
 
 // ---------- Reports ----------
@@ -272,7 +381,7 @@ async function onCommand(i: ChatInputCommandInteraction): Promise<void> {
 }
 
 async function onInteraction(i: Interaction): Promise<void> {
-  if (!i.isChatInputCommand() && !i.isButton()) return
+  if (!i.isChatInputCommand() && !i.isButton() && !i.isModalSubmit()) return
   const op = getSettings().discord.operatorUserId
   if (!op || i.user.id !== op) {
     await i.reply({ ephemeral: true, content: 'Only the Operator can use Sentinel.' }).catch(() => {})
@@ -280,6 +389,8 @@ async function onInteraction(i: Interaction): Promise<void> {
   }
   try {
     if (i.isChatInputCommand()) return await onCommand(i)
+    if (i.isModalSubmit()) return i.customId.startsWith('media:') ? await onMediaModal(i) : undefined
+    if (i.customId.startsWith('media:')) return await onMediaButton(i)
     const [kind, a, b] = i.customId.split(':')
     if (kind === 'ack') {
       const row = acknowledge(Number(a))
@@ -295,6 +406,55 @@ async function onInteraction(i: Interaction): Promise<void> {
   }
 }
 
+// ---------- media requests ----------
+
+function toMessage(p: Payload) {
+  return { ...p, allowedMentions: { parse: [], users: p.allowedMentions.users } }
+}
+
+/** Discord answers 4xx when it will never accept a message: DMs closed, no shared Guild, unknown user. */
+function refused(e: unknown): boolean {
+  return e instanceof DiscordAPIError && e.status >= 400 && e.status < 500 && e.status !== 429 && e.status !== 401
+}
+
+const messenger: Messenger = {
+  async toChannel(channelId, p): Promise<SendResult> {
+    const ch = await channel(channelId)
+    if (!ch) return 'retry'
+    const m = await ch.send(toMessage(p))
+    return { channelId: ch.id, messageId: m.id }
+  },
+  async toUser(userId, p): Promise<SendResult> {
+    if (!ready || !client) return 'retry'
+    try {
+      const m = await client.users.send(userId, toMessage(p))
+      return { channelId: m.channelId, messageId: m.id }
+    } catch (e) {
+      log.warn('Discord direct message failed:', errMsg(e))
+      return refused(e) ? 'refused' : 'retry'
+    }
+  },
+  async edit(ref, p): Promise<EditResult> {
+    if (!ready || !client) return 'retry'
+    try {
+      const ch = await client.channels.fetch(ref.channelId)
+      if (!ch?.isTextBased()) return 'gone'
+      await ch.messages.edit(ref.messageId, toMessage(p))
+      return 'ok'
+    } catch (e) {
+      if (!refused(e)) log.warn('Discord edit failed:', errMsg(e))
+      return refused(e) ? 'gone' : 'retry'
+    }
+  },
+}
+
+export async function sendTestMessage(discordId: string): Promise<'sent' | 'refused' | 'offline'> {
+  const r = await messenger.toUser(discordId, testPayload())
+  if (r === 'retry') return 'offline'
+  setReachable(discordId, r !== 'refused')
+  return r === 'refused' ? 'refused' : 'sent'
+}
+
 // ---------- lifecycle ----------
 
 export async function startDiscord(): Promise<void> {
@@ -306,18 +466,33 @@ export async function startDiscord(): Promise<void> {
   client.once(Events.ClientReady, async (c) => {
     ready = true
     log.info(`Discord: logged in as ${c.user.tag} in ${c.guilds.cache.size} guild(s)`)
+    // Long enough for the first Service Checks to replace what was stored before the restart.
+    refreshSoon(10_000)
     await registerCommands()
   })
+  // A new gateway session starts with a blank presence.
+  client.on(Events.ShardReady, () => {
+    shownPresence = ''
+    refreshSoon(10_000)
+  })
+  onServiceChange((_, prev, next) => {
+    if (prev?.status !== next.status) refreshSoon()
+  })
+  onSettings(() => refreshSoon(500))
   client.on(Events.ShardDisconnect, () => (ready = false))
   client.on(Events.ShardResume, () => (ready = true))
   client.on(Events.GuildCreate, () => void registerCommands())
   client.on(Events.InteractionCreate, (i) => void onInteraction(i))
   client.on(Events.Error, (e) => log.warn('Discord error:', errMsg(e)))
+  onMedia(() => {
+    if (ready) void syncMedia(messenger).catch((e) => log.warn('Request messages failed:', errMsg(e)))
+  })
   onAlertEvent((e) => void onAlert(e).catch((err) => log.warn('Discord alert post failed:', errMsg(err))))
   let lastGuild = getSettings().discord.guildId
   setInterval(() => {
     if (!ready) return
     updateStatusBoard().catch((e) => log.warn('Status Board update failed:', errMsg(e)))
+    void refreshMedia()
     const g = getSettings().discord.guildId
     if (g !== lastGuild) {
       lastGuild = g

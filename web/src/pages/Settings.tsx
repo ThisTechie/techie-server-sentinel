@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ago, api, useSnapshot, type RuleSetting, type Settings as SettingsT, type SettingsPayload, type Severity } from '../api'
+import { ago, api, useSnapshot, type MediaRequester, type RuleSetting, type Settings as SettingsT, type SettingsPayload, type Severity } from '../api'
 import { Loading } from './Overview'
 
-const SECTIONS = ['Alert rules', 'Notifications', 'Reports', 'Watched services', 'Storage', 'Public exposure', 'Sensors', 'Check intervals', 'Access and secrets'] as const
+const SECTIONS = ['Alert rules', 'Notifications', 'Reports', 'Media requests', 'Watched services', 'Storage', 'Public exposure', 'Sensors', 'Check intervals', 'Access and secrets'] as const
 type Section = (typeof SECTIONS)[number]
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
 const REPORT_SECTIONS = [
@@ -30,6 +30,50 @@ function Num({ value, onChange, step = 1, min = 0, label }: { value: number; onC
 function holdLabel(s: number): string {
   if (!s) return 'none'
   return s % 60 ? `${s} s` : `${s / 60} min`
+}
+
+function Requesters({ linked, onLink }: { linked: Record<string, string>; onLink: (id: number, discordId: string) => void }) {
+  const [people, setPeople] = useState<MediaRequester[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [results, setResults] = useState<Record<number, string>>({})
+  useEffect(() => {
+    api.requesters().then(setPeople).catch((e: Error) => setError(e.message))
+  }, [])
+  if (error) return <p role="alert">{error}</p>
+  if (!people) return <p className="muted">Loading people from Seerr…</p>
+  const test = async (p: MediaRequester) => {
+    const say = (text: string) => setResults((r) => ({ ...r, [p.id]: text }))
+    say('Sending…')
+    try {
+      const { result } = await api.testMessage(linked[p.id] ?? '')
+      say(result === 'sent' ? 'Sent' : result === 'refused' ? "Can't be messaged. Check the ID, that they share a Guild with Sentinel, and that they allow direct messages." : 'The bot is not connected to Discord.')
+    } catch (e) {
+      say((e as Error).message)
+    }
+  }
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead><tr><th>Seerr user</th><th>Discord user ID</th><th>Test</th></tr></thead>
+        <tbody>
+          {people.map((p) => {
+            const id = linked[p.id] ?? ''
+            const status = results[p.id] ?? (id && id === p.discordId && p.reachable === false ? "Can't be messaged" : id && id === p.discordId && p.reachable ? 'Can be messaged' : '')
+            return (
+              <tr key={p.id}>
+                <td>{p.name}</td>
+                <td><input type="text" inputMode="numeric" value={id} placeholder="Not linked" aria-label={`Discord user ID for ${p.name}`} style={{ width: 200 }} onChange={(e) => onLink(p.id, e.target.value.trim())} /></td>
+                <td>
+                  <button className="btn small" disabled={!id} onClick={() => void test(p)}>Send test message</button>{' '}
+                  <span role="status" className="muted">{status}</span>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
 }
 
 export default function Settings() {
@@ -92,7 +136,7 @@ export default function Settings() {
   )
 
   const channels = payload.discordChannels
-  const channelSelect = (label: string, key: 'alertsChannelId' | 'reportsChannelId' | 'statusChannelId', hint?: string) => (
+  const channelSelect = (label: string, key: 'alertsChannelId' | 'reportsChannelId' | 'statusChannelId' | 'requestsChannelId', hint?: string) => (
     <Field label={label} hint={hint}>
       <select value={draft.discord[key]} onChange={(e) => set((d) => void (d.discord[key] = e.target.value))} disabled={!channels.length}>
         <option value="">{channels.length ? 'Not set' : 'Connect the bot and pick a Guild first'}</option>
@@ -204,6 +248,11 @@ export default function Settings() {
               {channelSelect('Alerts channel', 'alertsChannelId')}
               {channelSelect('Reports channel', 'reportsChannelId')}
               {channelSelect('Status Board channel', 'statusChannelId', 'Sentinel keeps one message here and edits it every minute.')}
+              <Field label="Bot presence" hint="Online when up, Idle when degraded, Do Not Disturb when down. Everyone who shares a Guild with Sentinel sees it.">
+                <select value={draft.presence} onChange={(e) => set((d) => void (d.presence = e.target.value as SettingsT['presence']))}>
+                  <option value="media">Follow Jellyfin and Seerr</option><option value="all">Follow every Watched Service</option><option value="off">Always online</option>
+                </select>
+              </Field>
               <Field label="Operator Discord user ID" hint="Commands and buttons from anyone else are ignored. In Discord: Settings, Advanced, Developer Mode, then right-click yourself and Copy User ID.">
                 <input type="text" value={draft.discord.operatorUserId} inputMode="numeric" onChange={(e) => set((d) => void (d.discord.operatorUserId = e.target.value.trim()))} />
               </Field>
@@ -250,6 +299,64 @@ export default function Settings() {
                   Send a Report now
                 </button>,
               )}
+            </>
+          )}
+
+          {section === 'Media requests' && (
+            <>
+              <h2>Media requests <span className="aside">From Seerr, through qBittorrent, to Jellyfin</span></h2>
+              {!payload.mediaConfigured && <p style={{ color: 'var(--degraded)' }}>Off: SEERR_API_KEY is not set in .env on the Host.</p>}
+              <Field label="Approve from Discord" hint="Posts each new Request with Approve and Deny buttons. You can always decide on the Media page.">
+                <span className="toggle"><input type="checkbox" checked={draft.media.approvals} onChange={(e) => set((d) => void (d.media.approvals = e.target.checked))} /> Post new Requests</span>
+              </Field>
+              {channelSelect('Requests channel', 'requestsChannelId')}
+              <Field label="Media Board channel" hint="One message, kept up to date, showing your users whether Jellyfin and Seerr work. Pick a channel in any Guild Sentinel is in. Changing this deletes the old message.">
+                <select value={draft.discord.mediaBoardChannelId} onChange={(e) => set((d) => void (d.discord.mediaBoardChannelId = e.target.value))} disabled={!payload.discordGuilds.length}>
+                  <option value="">Off</option>
+                  {payload.discordGuilds.map((g) => (
+                    <optgroup key={g.id} label={g.name}>
+                      {g.channels.map((c) => <option key={c.id} value={c.id} disabled={!c.canPost}>#{c.name}{c.canPost ? '' : " (Sentinel can't post here)"}</option>)}
+                    </optgroup>
+                  ))}
+                  {draft.discord.mediaBoardChannelId && !payload.discordGuilds.some((g) => g.channels.some((c) => c.id === draft.discord.mediaBoardChannelId)) && (
+                    <option value={draft.discord.mediaBoardChannelId}>{draft.discord.mediaBoardChannelId}</option>
+                  )}
+                </select>
+              </Field>
+              <Field label="Message Requesters" hint="A message that follows their Request, then another when it is ready to watch.">
+                <span className="toggle"><input type="checkbox" checked={draft.media.messages} onChange={(e) => set((d) => void (d.media.messages = e.target.checked))} /> Send direct messages</span>
+              </Field>
+              <h3 className="section-title" style={{ fontSize: '1rem', marginTop: 16 }}>Size rating</h3>
+              <p className="muted" style={{ marginTop: 0 }}>The 1080p download as a share of free space on the server's disk. Too big asks you to confirm.</p>
+              <Field label="Heavy from"><span><Num value={draft.media.heavyPct} min={1} label="Heavy from, percent" onChange={(v) => set((d) => void (d.media.heavyPct = v))} /> %</span></Field>
+              <Field label="Too big above"><span><Num value={draft.media.tooBigPct} min={1} label="Too big above, percent" onChange={(v) => set((d) => void (d.media.tooBigPct = v))} /> %</span></Field>
+              <h3 className="section-title" style={{ fontSize: '1rem', marginTop: 16 }}>Alert me after</h3>
+              <p className="muted" style={{ marginTop: 0 }}>Severity and mentions for these are under Alert rules.</p>
+              {draft.rules.map((r, i) => {
+                const info = ruleInfo(r.id)
+                if (!r.id.startsWith('request_') || r.threshold === null || !info) return null
+                return (
+                  <Field key={r.id} label={info.name.replace('Request ', '')} hint={info.condition.replace('{t}', String(r.threshold))}>
+                    <span><Num value={r.threshold} label={info.name} onChange={(v) => setRule(i, { threshold: v })} /> {info.unit === 'h' ? 'hours' : 'minutes'}</span>
+                  </Field>
+                )
+              })}
+              {payload.mediaConfigured && (
+                <>
+                  <h3 className="section-title" style={{ fontSize: '1rem', marginTop: 16 }}>Requesters</h3>
+                  <p className="muted" style={{ marginTop: 0 }}>Link each person to Discord to send them messages, starting with their next Request.</p>
+                  <Requesters
+                    linked={draft.media.requesters}
+                    onLink={(id, v) =>
+                      set((d) => {
+                        if (v) d.media.requesters[id] = v
+                        else delete d.media.requesters[id]
+                      })
+                    }
+                  />
+                </>
+              )}
+              {saveBar()}
             </>
           )}
 

@@ -1,6 +1,6 @@
 # Sentinel observes only, as the Operator's unprivileged user, with no sudo
 
-Sentinel runs as a systemd **user** unit of the Operator's account (linger on), the same way ThisTechie AI runs. It never uses sudo. It is observe-only: it never restarts services or applies updates. Its Dashboard and Discord bot are network-facing, so running as root would turn any bug there into full Host compromise. Remediation actions may be added later as explicit opt-ins.
+Sentinel runs as a systemd **user** unit of the Operator's account (linger on), the same way ThisTechie AI runs. It never uses sudo. It is observe-only: it never restarts services or applies updates. Its Dashboard and Discord bot are network-facing, so running as root would turn any bug there into full Host compromise. Remediation actions may be added later as explicit opt-ins. The first opt-in, deciding Seerr Requests, is ADR-0006.
 
 Everything Sentinel needs is readable without root:
 - SMART and NVMe health come from Netdata's nvme collector, not `smartctl`.

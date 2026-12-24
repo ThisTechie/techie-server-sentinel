@@ -77,6 +77,7 @@ button, input, select { font: inherit; color: inherit; }
 /* ---------- shell ---------- */
 .shell {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto 1fr;
   min-height: 100vh;
 }
@@ -526,3 +527,31 @@ input[type='number'] { width: 80px; }
   background: var(--black);
 }
 .howto li code { font-family: ui-monospace, 'DejaVu Sans Mono', monospace; font-size: 0.82rem; color: var(--ink); }
+
+
+/* ---------- media ---------- */
+.stack { margin-bottom: var(--s4); }
+.request { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: var(--s4); padding: var(--s3) 0; border-bottom: 1px solid var(--enamel); }
+.request:last-child { border-bottom: none; }
+.request .title { font-weight: 700; font-size: 1.1rem; }
+.request .meta { font-size: 0.85rem; color: var(--ink-dim); }
+.request .size { margin-top: var(--s1); }
+.request .error { margin-top: var(--s2); color: var(--down); }
+@media (max-width: 600px) { .request { grid-template-columns: 48px minmax(0, 1fr); gap: var(--s3); } }
+.poster { width: 100%; align-self: start; aspect-ratio: 2 / 3; object-fit: cover; border: 1px solid var(--enamel); border-radius: 4px; background: var(--enamel-fill); }
+.choices { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: var(--s3); }
+.choices input { flex: 1 1 260px; }
+.btn.danger { border-color: var(--down); color: var(--down); }
+a.btn { text-decoration: none; display: inline-block; }
+.link-row { display: inline-flex; gap: var(--s2); }
+.rating { font-weight: 700; }
+.rating::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border: 2px solid currentColor; border-radius: 50%; }
+.rating.Light { color: var(--up); }
+.rating.Light::before { background: currentColor; }
+.rating.Heavy { color: var(--degraded); }
+.rating.Heavy::before { background: linear-gradient(90deg, currentColor 50%, transparent 50%); }
+.rating.Too-big { color: var(--down); }
+.torrent { overflow-wrap: anywhere; min-width: 220px; }
+.torrent .faint { font-size: 0.8rem; }
+.progress { height: 8px; border: 1px solid var(--enamel-strong); border-radius: 2px; margin-bottom: 2px; }
+.progress i { display: block; height: 100%; background: var(--data); }
