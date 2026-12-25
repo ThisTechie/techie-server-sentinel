@@ -178,6 +178,8 @@ export interface Snapshot {
   exposures: Exposure[]
   sensors: SensorInfo[]
   netdataOk: boolean
+  /** When the oldest hourly metrics are from. */
+  historyFrom: number | null
   discord: { connected: boolean; guildName: string | null }
 }
 
@@ -212,12 +214,20 @@ export interface LiveSample {
   load: [number, number, number]
 }
 
-export type HistoryRange = '15m' | '1h' | '6h' | '24h' | '7d'
+export type HistoryRange = '15m' | '1h' | '6h' | '24h' | '7d' | '30d' | '90d' | '1y' | 'all'
 
 /** Column-oriented history: `t` in unix seconds plus one array per series key. */
 export interface History {
   t: number[]
   series: Record<string, (number | null)[]>
+  /** Over 7 days: the highest one-minute average within each point, or the lowest where low is what matters. */
+  peaks?: Record<string, (number | null)[]>
+}
+
+/** Free space in GB. Ranges under a day show the last 24 hours. */
+export interface SpaceHistory {
+  t: number[]
+  spaces: { mount: string; name: string; free: (number | null)[]; sizeGb: number; warnGb: number; critGb: number }[]
 }
 
 export type MentionChoice = 'policy' | 'always' | 'never'

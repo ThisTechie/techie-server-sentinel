@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS update_snapshots (ts INTEGER NOT NULL, source TEXT NO
 CREATE TABLE IF NOT EXISTS volume_samples (mount TEXT NOT NULL, ts INTEGER NOT NULL, free_bytes INTEGER NOT NULL, total_bytes INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS volume_samples_mount_ts ON volume_samples (mount, ts);
 CREATE TABLE IF NOT EXISTS metric_minutes (ts INTEGER PRIMARY KEY, json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS metric_hours (ts INTEGER PRIMARY KEY, minutes INTEGER NOT NULL, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS media_requests (id INTEGER PRIMARY KEY, closed_at INTEGER, updated_at INTEGER NOT NULL, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `)
@@ -162,13 +163,16 @@ export function lastVolumeSample(mount: string): { free: number; total: number; 
 
 // ---------- retention (see docs/spec.md §11) ----------
 
+/** Hourly metrics, hourly uptime, hourly free space and Alerts are kept for good. */
 export function prune(now = Date.now()): void {
   const day = 86_400_000
   db.prepare('DELETE FROM check_results WHERE ts < ?').run(now - 30 * day)
-  db.prepare('DELETE FROM uptime_hourly WHERE hour < ?').run(Math.floor((now - 365 * day) / 1000))
-  db.prepare('DELETE FROM alerts WHERE resolved_at IS NOT NULL AND resolved_at < ?').run(now - 365 * day)
   db.prepare('DELETE FROM update_snapshots WHERE ts < ?').run(now - 90 * day)
-  db.prepare('DELETE FROM volume_samples WHERE ts < ?').run(now - 90 * day)
+  // Down to one an hour once the Fill Forecast no longer needs them. Older ones have been done already.
+  db.prepare('DELETE FROM volume_samples WHERE ts >= ?1 AND ts < ?2 AND rowid NOT IN (SELECT MIN(rowid) FROM volume_samples WHERE ts >= ?1 AND ts < ?2 GROUP BY mount, ts / 3600000)').run(
+    Math.floor((now - 120 * day) / 3_600_000) * 3_600_000,
+    Math.floor((now - 8 * day) / 3_600_000) * 3_600_000,
+  )
   db.prepare('DELETE FROM media_requests WHERE closed_at IS NOT NULL AND closed_at < ?').run(now - 365 * day)
   db.prepare('DELETE FROM alert_outbox WHERE queued_at < ?').run(now - 7 * day)
   db.prepare('DELETE FROM subject_snoozes WHERE until < ?').run(now)

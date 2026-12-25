@@ -12,6 +12,7 @@ import type {
   Settings,
   SettingsPayload,
   Snapshot,
+  SpaceHistory,
   Status,
   WatchedService,
 } from '../../server/src/types'
@@ -23,7 +24,8 @@ export const THREADS = 8
 export const CORES = 4
 export const WINDOW = 900
 export type Range = HistoryRange
-export const RANGE_SECONDS: Record<Range, number> = { '15m': 900, '1h': 3600, '6h': 21600, '24h': 86400, '7d': 604800 }
+/** Made of hourly averages, which change slowly. */
+export const LONG_RANGES: Range[] = ['30d', '90d', '1y', 'all']
 
 /** "copying files, 40%" */
 export const backupStep = (b: { step: string | null; percent: number | null }) =>
@@ -67,6 +69,7 @@ export const api = {
   pauseBackup: (days: number) => call<BackupView>('POST', '/api/backup/pause', { days }),
   runBackup: (confirmed: boolean) => call<BackupView>('POST', '/api/backup/run', { confirmed }),
   history: (range: Range) => call<History>('GET', `/api/history?range=${range}`),
+  space: (range: Range) => call<SpaceHistory>('GET', `/api/space?range=${range}`),
 }
 
 // ---------- polled state ----------
@@ -141,6 +144,8 @@ export interface LiveSeries {
   netVpnIn: Arr
   netVpnOut: Arr
   load: [number, number, number]
+  /** Long ranges only: the worst one-minute average within each point. */
+  peaks?: LiveSeries
 }
 
 const SCALARS = ['cpu', 'psiCpu', 'memUsed', 'memCached', 'memAvail', 'swap', 'psiMem', 'tPkg', 'tNvme', 'tMem', 'tAmbient', 'fanRpm', 'fanPwm', 'diskRead', 'diskWrite', 'iops', 'netLanIn', 'netLanOut', 'netTsIn', 'netTsOut', 'netVpnIn', 'netVpnOut'] as const
@@ -219,6 +224,7 @@ export function useLive(): { live: LiveSeries; version: number; feedOk: boolean 
 export function toSeries(h: History): LiveSeries {
   const s = emptySeries()
   s.t = h.t
+  if (h.peaks) s.peaks = toSeries({ t: h.t, series: h.peaks })
   const n = h.t.length
   const col = (k: string): Arr => h.series[k] ?? new Array(n).fill(null)
   for (const k of SCALARS) s[k] = col(k)
@@ -238,7 +244,26 @@ export function useHistory(range: Range): { data: LiveSeries | null; loading: bo
         .then((h) => !cancelled && setState({ data: toSeries(h), loading: false, error: null }))
         .catch((e) => !cancelled && setState({ data: null, loading: false, error: String(e.message ?? e) }))
     void load()
-    const t = window.setInterval(load, 60_000)
+    const t = window.setInterval(load, LONG_RANGES.includes(range) ? 600_000 : 60_000)
+    return () => {
+      cancelled = true
+      window.clearInterval(t)
+    }
+  }, [range])
+  return state
+}
+
+export function useSpace(range: Range): { data: SpaceHistory | null; error: string | null } {
+  const [state, setState] = useState<{ data: SpaceHistory | null; error: string | null }>({ data: null, error: null })
+  useEffect(() => {
+    let cancelled = false
+    const load = () =>
+      api
+        .space(range)
+        .then((data) => !cancelled && setState({ data, error: null }))
+        .catch((e: Error) => !cancelled && setState({ data: null, error: e.message }))
+    void load()
+    const t = window.setInterval(load, 600_000)
     return () => {
       cancelled = true
       window.clearInterval(t)

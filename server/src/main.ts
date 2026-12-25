@@ -4,7 +4,7 @@ import { db, getSettings, kvSet, prune } from './db.ts'
 import { discordDownSince, startDiscord, stopDiscord, sendReport } from './discord.ts'
 import { checkExposure } from './exposure.ts'
 import { failUrl, healthProblems } from './health.ts'
-import { startHistory } from './history.ts'
+import { rollHours, startHistory } from './history.ts'
 import { startHttp } from './http.ts'
 import { startSampler } from './live.ts'
 import { tickMaintenance } from './maintenance.ts'
@@ -52,7 +52,8 @@ const jobs = [
     'reports',
     60_000,
   ),
-  every(() => 86_400_000, () => prune(), 'prune', 60_000),
+  // Hours first, so that no minutes are deleted before they are summed up. Two minutes back, as the last one may not be saved yet.
+  every(() => 86_400_000, () => (rollHours(Math.floor(Date.now() / 1000) - 120), prune()), 'prune', 60_000),
 ]
 
 const startedAt = Date.now()

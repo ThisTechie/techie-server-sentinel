@@ -65,7 +65,9 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 | Host | Uptime, last boot time, kernel version |
 
 - **Live view:** the Dashboard streams 1-second samples, relayed by the server from Netdata over SSE or WebSocket.
-- **History:** Sentinel averages the live samples into one-minute buckets and keeps them in SQLite for 7 days, because Netdata keeps no per-thread CPU or gluetun tunnel history.
+- **History:** Sentinel averages the live samples into one-minute buckets and keeps them in SQLite for 8 days, then as hourly averages and peaks for good, because Netdata keeps no per-thread CPU or gluetun tunnel history.
+  - A peak is the highest one-minute average within the hour, or the lowest for available memory and fan speed.
+  - Hours are summed up as they end, and at start for any that are missing.
 - **If Netdata is unreachable:** the Dashboard shows "No live metrics" and the *Netdata unreachable* Alert Rule fires.
 
 ## 4. Watched Services and Service Checks
@@ -244,7 +246,10 @@ Names, device ids and paths must match a strict pattern before they are placed i
    - The service **schematic**: the Host with its Service Groups and services, shown with Status lamps. gluetun and qbittorrent are drawn connected, to show that qbittorrent's traffic runs through gluetun.
    - Temperatures with sparklines, fan, Storage bars with the Fill Forecast, and live CPU, Memory and Network charts.
    - Firing Alerts, an Updates summary, and Host info.
-2. **Metrics:** charts for every metric in §3, with a range picker (15 m, 1 h, 6 h, 24 h, 7 d) and threshold lines drawn from the Alert Rules.
+2. **Metrics:** charts for every metric in §3, with a range picker and threshold lines drawn from the Alert Rules.
+   - Up to 7 days (15 m live, 1 h, 6 h, 24 h, 7 d), from one-minute averages.
+   - 30 days (2 h per point), 90 days (6 h), 1 year (1 day), and all time (whole days per point) once there is over a year. These come from the hourly history, with a fainter line for each peak. Gaps stay gaps.
+   - Free space of `/` and the Synology, with their Warning and Critical limits. Ranges under a day show the last 24 h, because it is sampled every 10 minutes.
 3. **Services:** every service with its Status, last-check detail, 30-day uptime and a 24-hour status strip.
 4. **Alerts:** Firing and Resolved Alerts, with Acknowledge, Snooze and Maintenance.
 5. **Updates:** Pending Updates grouped by Update Source, with Security Updates and Reboot Required highlighted. An info button on each shows how to apply it (§6).
@@ -275,11 +280,13 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | Data | Kept |
 |---|---|
 | Raw Check Results | 30 days |
-| Hourly uptime rollups | 1 year |
-| Alerts | 1 year |
+| One-minute metrics | 8 days |
+| Hourly metrics, averages and peaks | for good (about 12 MB a year) |
+| Hourly uptime rollups | for good |
+| Alerts | for good |
 | Update snapshots | 90 days |
 | Alert messages waiting for Discord | 7 days |
-| Volume samples | 90 days |
+| Volume and Network Mount samples | every 10 minutes for 8 days, then one an hour for good |
 | Settings | indefinitely |
 
 ## 12. Default check intervals

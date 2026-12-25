@@ -8,8 +8,8 @@ const { parseAptSimulation, newerVersion } = await import('./updates.ts')
 const { parseServeStatus } = await import('./exposure.ts')
 const { ampOutcome, downloaderOutcome } = await import('./services.ts')
 const { fillForecast } = await import('./storage.ts')
-const { history } = await import('./history.ts')
-const { db } = await import('./db.ts')
+const { history, rollHours, spaceHistory } = await import('./history.ts')
+const { db, prune, recordVolume } = await import('./db.ts')
 
 test('apt simulation: versions and Security Updates', () => {
   const out = [
@@ -82,6 +82,68 @@ test('history averages minutes into buckets and leaves gaps null', () => {
   const vals = h.series.cpu.filter((v) => v !== null)
   assert.deepEqual(vals, [10, 30])
   assert.equal(h.series.cpu[0], null)
+})
+
+test('hours are summed up once, keep the peaks, and outlive their minutes', () => {
+  db.exec('DELETE FROM metric_minutes; DELETE FROM metric_hours')
+  const HOUR = 3600
+  const now = 1_800_000_000 - (1_800_000_000 % HOUR) + 600
+  const insert = db.prepare('INSERT OR REPLACE INTO metric_minutes (ts, json) VALUES (?, ?)')
+  // Three whole hours 20 days ago, then ten minutes of the hour under way.
+  const old = now - 600 - 20 * 24 * HOUR
+  for (let m = 0; m < 180; m++) insert.run(old + m * 60, JSON.stringify({ cpu: m === 70 ? 100 : 10, memAvail: m === 70 ? 1 : 20, tMem: null }))
+  for (let m = 0; m < 10; m++) insert.run(now - 600 + m * 60, JSON.stringify({ cpu: 50, memAvail: 5 }))
+  rollHours(now)
+  rollHours(now)
+  const count = (table: string) => (db.prepare(`SELECT COUNT(*) n FROM ${table}`).get() as { n: number }).n
+  assert.equal(count('metric_hours'), 3)
+  prune(now * 1000)
+  assert.equal(count('metric_minutes'), 10)
+  assert.equal(count('metric_hours'), 3)
+
+  const h = history('30d', now)
+  assert.equal(h.t.length, 360)
+  assert.ok(h.t.at(-1)! <= now && now - h.t.at(-1)! < 2 * HOUR)
+  assert.equal(Math.max(...h.peaks!.cpu.map((v) => v ?? 0)), 100)
+  assert.equal(Math.min(...h.peaks!.memAvail.map((v) => v ?? 99)), 1)
+  assert.equal(h.series.cpu.at(-1), 50)
+  assert.equal(h.series.cpu.filter((v) => v !== null).length, 3)
+  assert.equal(h.series.tMem, undefined)
+  // Weighted by minutes: 180 minutes with one at 100.
+  const total = h.series.cpu.slice(0, -1).filter((v) => v !== null)
+  assert.ok(Math.max(...(total as number[])) < 12)
+
+  for (const [range, step] of [['90d', 6 * HOUR], ['1y', 24 * HOUR], ['all', 24 * HOUR]] as const) {
+    const r = history(range, now)
+    assert.equal(r.t[1] - r.t[0], step)
+    assert.equal(Math.max(...r.peaks!.cpu.map((v) => v ?? 0)), 100, range)
+  }
+  assert.equal(history('1y', now).t.length, 365)
+  assert.equal(history('7d', now).peaks, undefined)
+})
+
+test('all time uses whole days and stays near 360 points after years', () => {
+  db.exec('DELETE FROM metric_hours')
+  const now = 1_800_000_000
+  db.prepare('INSERT INTO metric_hours (ts, minutes, json) VALUES (?, 60, ?)').run(now - (now % 3600) - 5 * 365 * 86_400, JSON.stringify([{ cpu: 1 }, { cpu: 2 }]))
+  const h = history('all', now)
+  assert.equal((h.t[1] - h.t[0]) % 86_400, 0)
+  assert.ok(h.t.length > 280 && h.t.length <= 361, `${h.t.length}`)
+  assert.equal(h.series.cpu.filter((v) => v !== null).length, 1)
+})
+
+test('free space is thinned to one sample an hour after 8 days, and never deleted', () => {
+  db.exec('DELETE FROM volume_samples')
+  const now = Date.now() - (Date.now() % 3_600_000)
+  const hour = 3_600_000
+  for (const day of [400, 30, 1]) for (let i = 0; i < 12; i++) recordVolume('/', now - day * 24 * hour + (i * hour) / 6, 100e9, 200e9)
+  prune(now)
+  prune(now)
+  const left = (from: number, to: number) => (db.prepare('SELECT COUNT(*) n FROM volume_samples WHERE ts >= ? AND ts < ?').get(now - from * 24 * hour, now - to * 24 * hour) as { n: number }).n
+  assert.equal(left(400, 399), 12)
+  assert.equal(left(30, 29), 2)
+  assert.equal(left(1, 0), 12)
+  for (const r of ['15m', '7d', '90d', 'all'] as const) assert.ok(spaceHistory(r, now / 1000).t.length > 70, r)
 })
 
 test('update commands are built only from safe names', async () => {
