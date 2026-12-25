@@ -8,6 +8,7 @@ Alternatives rejected: a shared secret between `tailscale serve` and Sentinel (i
 
 Consequences:
 
+- **A socket alone does not keep local programs out.** If the Host is signed in to Tailscale as the Operator, any program on it that opens the published address is given the Operator's login by `tailscale serve` itself. The socket stops forged headers; keeping untrusted programs, such as game servers, from connecting to the Host's Tailscale address is the firewall's job. Refusing requests that come from the Host itself was considered, but the Operator could then not open the Dashboard on the Host.
 - Over a socket, `tailscale serve` sends `Host: localhost` and puts the requested address in `X-Forwarded-Host`, so Sentinel checks that instead. It is trusted for the same reason as the login header.
 - Tailscale lets only root publish a socket, so installing Sentinel needs sudo once. While a socket is published, every other `tailscale serve` or `tailscale funnel` change on the Host needs sudo as well. Sentinel itself still needs none (ADR-0003).
 - Processes of the Operator's own user can still connect. They could already read `.env` and the database.

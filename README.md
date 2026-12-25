@@ -38,7 +38,7 @@ sudo tailscale serve --bg --https=8445 unix:$XDG_RUNTIME_DIR/techie-server-senti
 
 Tailscale lets only root publish a socket. While one is published, every later `tailscale serve` or `tailscale funnel` change on the Host needs sudo too.
 
-The Dashboard listens on that Unix socket rather than on a port, so no other user or container on the Host can reach it and pretend to be the Operator (ADR-0008). For development, `SENTINEL_DEV=1` listens on `127.0.0.1:5199` instead, with no login.
+The Dashboard listens on that Unix socket rather than on a port, so nothing else on the Host can forge the Operator's login (ADR-0008). If the Host is signed in to Tailscale as the Operator, programs on it can still open the published address and get in. Use the Host's firewall to block any you don't trust, by account. For development, `SENTINEL_DEV=1` listens on `127.0.0.1:5199` instead, with no login.
 
 Never use `tailscale funnel` for this port. If Funnel ever publishes it, Sentinel refuses all requests and raises a Critical Alert.
 
