@@ -91,6 +91,34 @@ export default function Metrics() {
         </div>
       </div>
 
+      <h2 className="section-title">Media playback</h2>
+      <div className="grid cols-2" style={{ marginBottom: 24 }}>
+        <div className="panel">
+          <div className="chart-head"><h3>CPU used by media apps</h3><span className="muted">% of the whole CPU</span></div>
+          <Lines
+            d={d}
+            pick={(s) => [s.cpuJellyfin, s.cpuPlex, s.cpuTailscale]}
+            series={[{ label: 'Jellyfin', color: PALETTE[2] }, { label: 'Plex', color: PALETTE[1] }, { label: 'Tailscale', color: PALETTE[3] }]}
+            unit="%"
+            version={v}
+          />
+          <Legend
+            items={[
+              { label: 'Jellyfin', color: PALETTE[2], value: fmt(lastOf(d.cpuJellyfin), 1, '%') },
+              { label: 'Plex', color: PALETTE[1], value: fmt(lastOf(d.cpuPlex), 1, '%') },
+              { label: 'Tailscale', color: PALETTE[3], value: fmt(lastOf(d.cpuTailscale), 1, '%') },
+            ]}
+          />
+          <p className="faint" style={{ fontSize: '0.85rem', margin: '8px 0 0' }}>
+            Everything each app does, including converting video and scanning the library. Tailscale carries what is watched away from home. Work done by the graphics chip is not included.
+          </p>
+        </div>
+        <div className="panel">
+          <div className="chart-head"><h3>Watching Jellyfin</h3><span className="muted">{fmt(lastOf(d.viewers), Number.isInteger(lastOf(d.viewers)) ? 0 : 1)} {range === '15m' ? 'now' : 'on average, latest'}</span></div>
+          <Lines d={d} pick={(s) => [s.viewers]} series={[{ label: 'Viewers', color: PALETTE[2], fill: true }]} version={v} />
+        </div>
+      </div>
+
       <h2 className="section-title">Memory</h2>
       <div className="grid cols-2" style={{ marginBottom: 24 }}>
         <div className="panel">
@@ -233,11 +261,11 @@ export default function Metrics() {
         ))}
       </div>
 
-      <h2 className="section-title">Containers</h2>
+      <h2 className="section-title">Apps and containers</h2>
       <div className="panel table-wrap">
         <table>
           <thead>
-            <tr><th>Container</th><th className="num">CPU</th><th className="num">Memory</th><th className="num">Restarts, last hour</th></tr>
+            <tr><th>Name</th><th className="num">CPU, of the whole</th><th className="num">Memory</th><th className="num">Restarts, last hour</th></tr>
           </thead>
           <tbody>
             {containers.map((c) => (
@@ -245,7 +273,7 @@ export default function Metrics() {
                 <td>{c.name}</td>
                 <td className="num">{c.cpu.toFixed(1)}%</td>
                 <td className="num">{c.memMb >= 1024 ? `${(c.memMb / 1024).toFixed(1)} GiB` : `${Math.round(c.memMb)} MiB`}</td>
-                <td className="num" style={c.restarts1h > 3 ? { color: 'var(--degraded)', fontWeight: 600 } : undefined}>{c.restarts1h}</td>
+                <td className="num" style={(c.restarts1h ?? 0) > 3 ? { color: 'var(--degraded)', fontWeight: 600 } : undefined}>{c.restarts1h ?? '–'}</td>
               </tr>
             ))}
           </tbody>

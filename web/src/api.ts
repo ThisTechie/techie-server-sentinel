@@ -124,6 +124,10 @@ export interface LiveSeries {
   threads: Arr[]
   clocks: Arr[]
   psiCpu: Arr
+  cpuJellyfin: Arr
+  cpuPlex: Arr
+  cpuTailscale: Arr
+  viewers: Arr
   memUsed: Arr
   memCached: Arr
   memAvail: Arr
@@ -150,7 +154,7 @@ export interface LiveSeries {
   peaks?: LiveSeries
 }
 
-const SCALARS = ['cpu', 'psiCpu', 'memUsed', 'memCached', 'memAvail', 'swap', 'psiMem', 'tPkg', 'tNvme', 'tMem', 'tAmbient', 'fanRpm', 'fanPwm', 'diskRead', 'diskWrite', 'iops', 'netLanIn', 'netLanOut', 'netTsIn', 'netTsOut', 'netVpnIn', 'netVpnOut'] as const
+const SCALARS = ['cpu', 'psiCpu', 'cpuJellyfin', 'cpuPlex', 'cpuTailscale', 'viewers', 'memUsed', 'memCached', 'memAvail', 'swap', 'psiMem', 'tPkg', 'tNvme', 'tMem', 'tAmbient', 'fanRpm', 'fanPwm', 'diskRead', 'diskWrite', 'iops', 'netLanIn', 'netLanOut', 'netTsIn', 'netTsOut', 'netVpnIn', 'netVpnOut'] as const
 const ARRAYS = { threads: THREADS, clocks: CORES, tCores: CORES } as const
 
 function emptySeries(): LiveSeries {
@@ -173,7 +177,7 @@ function push(s: LiveSample) {
     if (a.length > WINDOW) a.shift()
   }
   add(live.t, s.t)
-  for (const k of SCALARS) add(live[k], s[k])
+  for (const k of SCALARS) add(live[k], s[k] ?? null)
   for (const k of Object.keys(ARRAYS) as (keyof typeof ARRAYS)[]) live[k].forEach((a, i) => add(a, s[k][i] ?? null))
   live.load = s.load
   lastSampleAt = Date.now()

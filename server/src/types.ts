@@ -108,11 +108,14 @@ export interface HostInfo {
   bootedAt: number
 }
 
+/** A running container, or an app that runs without one. */
 export interface Container {
   name: string
+  /** Share of the whole CPU, in %. */
   cpu: number
   memMb: number
-  restarts1h: number
+  /** Null for an app, which is not a container. */
+  restarts1h: number | null
 }
 
 export interface Smart {
@@ -190,6 +193,12 @@ export interface LiveSample {
   threads: number[]
   clocks: number[]
   psiCpu: number
+  /** Shares of the whole CPU, in %. Null while the app is not running. */
+  cpuJellyfin: number | null
+  cpuPlex: number | null
+  cpuTailscale: number | null
+  /** People watching Jellyfin. Null when it could not be read. */
+  viewers: number | null
   memUsed: number
   memCached: number
   memAvail: number

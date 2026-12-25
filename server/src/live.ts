@@ -1,8 +1,10 @@
 import fs from 'node:fs'
+import { appCpu } from './apps.ts'
 import { ENV } from './config.ts'
 import { inspectContainer } from './docker.ts'
 import { allmetrics, dim, dimAbs, sumDims, type NdAll } from './netdata.ts'
 import type { LiveSample } from './types.ts'
+import { usageView } from './usage.ts'
 import { log } from './util.ts'
 
 export const WINDOW = 900
@@ -121,6 +123,7 @@ const kbitToMBs = (v: number) => v / 8 / 1000
 async function sample(): Promise<void> {
   const now = Date.now()
   const threads = threadUsage()
+  const apps = appCpu()
   const vpn = await vpnRates(now)
   let a: NdAll
   try {
@@ -138,6 +141,8 @@ async function sample(): Promise<void> {
     threads,
     clocks: [0, 2, 4, 6].map(freq),
     psiCpu: dim(a, 'system.cpu_some_pressure', 'some 10') ?? 0,
+    ...apps,
+    viewers: usageView().viewers?.count ?? null,
     memUsed: (dim(a, 'system.ram', 'used') ?? 0) / 1024,
     memCached: ((dim(a, 'system.ram', 'cached') ?? 0) + (dim(a, 'system.ram', 'buffers') ?? 0)) / 1024,
     memAvail: (dim(a, 'mem.available', 'avail') ?? 0) / 1024,

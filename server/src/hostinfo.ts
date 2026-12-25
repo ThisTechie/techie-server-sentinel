@@ -1,9 +1,10 @@
 import fs from 'node:fs'
 import os from 'node:os'
+import { appMemoryMb, APPS, THREADS } from './apps.ts'
 import { ENV } from './config.ts'
 import { getSettings } from './db.ts'
 import { listContainers } from './docker.ts'
-import { latest } from './live.ts'
+import { latest, ring } from './live.ts'
 import { dim, sumDims } from './netdata.ts'
 import { restartsLastHour } from './services.ts'
 import type { Container, HostInfo, SensorInfo } from './types.ts'
@@ -64,20 +65,25 @@ export function sensorsView(): SensorInfo[] {
   })
 }
 
-// ---------- containers ----------
+// ---------- apps and containers ----------
 
 export async function containersView(): Promise<Container[]> {
   const list = await listContainers().catch(() => [])
-  return list
+  const apps = APPS.filter((a) => a.unit !== 'tailscaled').flatMap(({ key, unit, name }): Container[] => {
+    const memMb = appMemoryMb(unit)
+    return memMb === null ? [] : [{ name, cpu: ring.at(-1)?.[key] ?? 0, memMb, restarts1h: null }]
+  })
+  const containers = list
     .filter((c) => c.State === 'running')
     .map((c) => {
       const name = c.Names[0].replace(/^\//, '')
       return {
         name,
-        cpu: sumDims(latest, `cgroup_${name}.cpu`) ?? 0,
+        // Netdata counts one thread as 100%.
+        cpu: (sumDims(latest, `cgroup_${name}.cpu`) ?? 0) / THREADS,
         memMb: dim(latest, `cgroup_${name}.mem_usage`, 'ram') ?? 0,
         restarts1h: restartsLastHour(name),
       }
     })
-    .sort((a, b) => b.cpu - a.cpu)
+  return [...apps, ...containers].sort((a, b) => b.cpu - a.cpu)
 }

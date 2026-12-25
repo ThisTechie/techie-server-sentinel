@@ -7,6 +7,7 @@ process.env.SENTINEL_DB = path.join(os.tmpdir(), `sentinel-test-${process.pid}.s
 const { parseAptSimulation, newerVersion } = await import('./updates.ts')
 const { parseServeStatus } = await import('./exposure.ts')
 const { ampOutcome, downloaderOutcome } = await import('./services.ts')
+const { cpuShare } = await import('./apps.ts')
 const { fillForecast } = await import('./storage.ts')
 const { history, rollHours, spaceHistory } = await import('./history.ts')
 const { db, prune, recordVolume } = await import('./db.ts')
@@ -178,4 +179,12 @@ test('AMP is judged together with the unit that starts and stops it', () => {
   assert.equal(ampOutcome(up, 'failed').status, 'degraded')
   assert.equal(ampOutcome(down, 'active'), down)
   assert.match(ampOutcome(down, 'failed').detail, /^ampinstmgr failed/)
+})
+
+test('CPU of an app is a share of all threads, and unknown across a restart', () => {
+  // Two threads busy for a second, out of eight.
+  assert.equal(cpuShare({ ms: 1000, usec: 5_000_000 }, { ms: 2000, usec: 7_000_000 }, 8), 25)
+  assert.equal(cpuShare({ ms: 1000, usec: 5_000_000 }, { ms: 2000, usec: 10 }, 8), null)
+  assert.equal(cpuShare({ ms: 1000, usec: null }, { ms: 2000, usec: 10 }, 8), null)
+  assert.equal(cpuShare(undefined, { ms: 2000, usec: 10 }, 8), null)
 })
