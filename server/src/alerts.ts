@@ -324,9 +324,17 @@ export function toAlert(a: AlertRow): Alert {
 /** Firing Alerts plus those resolved in the last 7 days. */
 export function alertsView(now = Date.now()): Alert[] {
   const rows = db
-    .prepare('SELECT * FROM alerts WHERE resolved_at IS NULL OR resolved_at > ? ORDER BY resolved_at IS NOT NULL, started_at DESC LIMIT 300')
+    .prepare('SELECT * FROM alerts WHERE resolved_at IS NULL OR resolved_at > ? ORDER BY resolved_at IS NOT NULL, resolved_at DESC, started_at DESC, id DESC LIMIT 300')
     .all(now - 7 * 86_400_000) as unknown as AlertRow[]
   return rows.map(toAlert)
+}
+
+/** Up to 50 Resolved Alerts that ended before this one, latest first. */
+export function olderAlerts(resolvedAt: number, id: number): { alerts: Alert[]; more: boolean } {
+  const rows = db
+    .prepare('SELECT * FROM alerts WHERE resolved_at < ?1 OR (resolved_at = ?1 AND (started_at, id) < (SELECT started_at, id FROM alerts WHERE id = ?2)) ORDER BY resolved_at DESC, started_at DESC, id DESC LIMIT 51')
+    .all(resolvedAt, id) as unknown as AlertRow[]
+  return { alerts: rows.slice(0, 50).map(toAlert), more: rows.length > 50 }
 }
 
 export function alertsBetween(from: number, to: number): AlertRow[] {

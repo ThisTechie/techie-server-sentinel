@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import http from 'node:http'
 import path from 'node:path'
-import { acknowledge, snooze, snoozeAlert, unsnooze } from './alerts.ts'
+import { acknowledge, olderAlerts, snooze, snoozeAlert, unsnooze } from './alerts.ts'
 import { BackupInputError, backupView, PeopleOnline, pauseBackups, runBackupNow, saveBackupSettings } from './backup.ts'
 import { ENV, RULE_INFO } from './config.ts'
 import { getSettings, kvGet, saveSettings } from './db.ts'
@@ -185,6 +185,11 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     saveSettings(body)
     log.info('Settings saved from the Dashboard')
     return send(res, 200, settingsPayload())
+  }
+  if (route === 'GET /api/alerts/older') {
+    const [before, id] = ['before', 'id'].map((k) => Number(url.searchParams.get(k)))
+    if (!isNum(before, 0) || !Number.isInteger(id)) throw new HttpError(400, 'Invalid position')
+    return send(res, 200, olderAlerts(before, id))
   }
   if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/alerts\/(\d+)\/ack$/))) {
     const a = acknowledge(Number(m[1]))

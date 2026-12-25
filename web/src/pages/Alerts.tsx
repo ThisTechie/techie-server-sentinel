@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ago, api, duration, useSnapshot } from '../api'
+import { ago, api, duration, useSnapshot, type Alert } from '../api'
 import { Loading } from './Overview'
 
 function tomorrowNineHours(): number {
@@ -12,9 +12,25 @@ function tomorrowNineHours(): number {
 export default function Alerts() {
   const { snap } = useSnapshot()
   const [error, setError] = useState<string | null>(null)
+  const [older, setOlder] = useState<{ alerts: Alert[]; more: boolean } | null>(null)
+  const [busy, setBusy] = useState(false)
   if (!snap) return <Loading />
   const firing = snap.alerts.filter((a) => !a.resolvedAt)
-  const resolved = snap.alerts.filter((a) => a.resolvedAt)
+  const recent = snap.alerts.filter((a) => a.resolvedAt)
+  const resolved = [...recent, ...(older?.alerts.filter((o) => !recent.some((a) => a.id === o.id)) ?? [])]
+  const showOlder = async () => {
+    const last = resolved.at(-1)
+    setBusy(true)
+    try {
+      const next = await api.olderAlerts(last?.resolvedAt ?? Date.now(), last?.id ?? 0)
+      // Keeps those on screen too, which leave the last 7 days while the page is open.
+      setOlder({ alerts: [...resolved, ...next.alerts], more: next.more })
+      setError(null)
+    } catch (e) {
+      setError((e as Error).message)
+    }
+    setBusy(false)
+  }
   const act = (p: Promise<unknown>) => p.then(() => setError(null)).catch((e: Error) => setError(e.message))
   const snoozeOf = (a: { rule: string; subjectKey: string }) => snap.snoozes.find((s) => s.rule === a.rule && (!s.subject || s.subject.key === a.subjectKey))
 
@@ -104,7 +120,7 @@ export default function Alerts() {
       </section>
 
       <section className="panel table-wrap" aria-labelledby="h-res">
-        <h2 id="h-res">Resolved <span className="aside">last 7 days here. Kept for 1 year.</span></h2>
+        <h2 id="h-res">Resolved <span className="aside">{older ? 'Latest first.' : 'Last 7 days.'} Kept for good.</span></h2>
         {resolved.length === 0 ? (
           <p className="muted" style={{ margin: 0 }}>None.</p>
         ) : (
@@ -117,12 +133,17 @@ export default function Alerts() {
                 <tr key={a.id}>
                   <td>{a.subject}: {a.value}<div className="faint" style={{ fontSize: '0.8rem' }}>{a.ruleName}</div></td>
                   <td><span className={`sev ${a.severity}`}>{a.severity}</span></td>
-                  <td>{ago(a.startedAt)}</td>
+                  <td title={new Date(a.startedAt).toLocaleString()}>{Date.now() - a.startedAt > 7 * 86_400_000 ? new Date(a.startedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : ago(a.startedAt)}</td>
                   <td className="num">{duration(a.resolvedAt! - a.startedAt)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+        )}
+        {older && !older.more ? (
+          <p className="muted" style={{ margin: '12px 0 0' }}>There are no older Alerts.</p>
+        ) : (
+          <button className="btn" style={{ marginTop: 12 }} onClick={showOlder} disabled={busy}>{busy ? 'Loading…' : 'Show older'}</button>
         )}
       </section>
     </div>

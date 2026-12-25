@@ -251,7 +251,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
    - 30 days (2 h per point), 90 days (6 h), 1 year (1 day), and all time (whole days per point) once there is over a year. These come from the hourly history, with a fainter line for each peak. Gaps stay gaps.
    - Free space of `/` and the Synology, with their Warning and Critical limits. Ranges under a day show the last 24 h, because it is sampled every 10 minutes.
 3. **Services:** every service with its Status, last-check detail, 30-day uptime and a 24-hour status strip.
-4. **Alerts:** Firing and Resolved Alerts, with Acknowledge, Snooze and Maintenance.
+4. **Alerts:** Firing Alerts and those Resolved in the last 7 days, with Acknowledge, Snooze and Maintenance. "Show older" adds earlier ones, 50 at a time.
 5. **Updates:** Pending Updates grouped by Update Source, with Security Updates and Reboot Required highlighted. An info button on each shows how to apply it (§6).
 6. **Settings:**
    - Alert rules, Notifications (Mention Policy, reminders, Discord channels and Operator ID), and Reports.

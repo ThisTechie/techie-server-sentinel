@@ -5,7 +5,7 @@ import { beforeEach, test } from 'node:test'
 
 process.env.SENTINEL_DB = path.join(os.tmpdir(), `sentinel-alerts-test-${process.pid}.sqlite3`)
 const { db, getSettings, recordCheck, restoreCheck, saveSettings } = await import('./db.ts')
-const { acknowledge, evaluate, getAlert, onAlertEvent, openAlerts, remindAgain, snooze, snoozeAlert, snoozesView, unsnooze } = await import('./alerts.ts')
+const { acknowledge, evaluate, alertsView, getAlert, olderAlerts, onAlertEvent, openAlerts, remindAgain, snooze, snoozeAlert, snoozesView, unsnooze } = await import('./alerts.ts')
 const { SERVICES, state } = await import('./services.ts')
 const { DEFAULT_SETTINGS } = await import('./config.ts')
 const { enqueue, flush, oldestQueued } = await import('./outbox.ts')
@@ -70,6 +70,26 @@ test('a service with a time of its own alerts after that time, not after three c
   set('downloader-library', 'down', 3, 2 * MIN)
   at(5000)
   assert.deepEqual(take(), ['resolved service_down downloader-library', 'fired service_down downloader-library'])
+})
+
+test('older Alerts follow on from the last 7 days, 50 at a time, without gaps or repeats', () => {
+  const add = db.prepare("INSERT INTO alerts (rule, subject_key, severity, subject, value, started_at, resolved_at) VALUES ('cpu_usage', 'cpu', 'Info', 'CPU', ?, ?, ?)")
+  const DAY = 1440 * MIN
+  // Pairs that ended at the same moment, across the 7-day line.
+  for (let i = 0; i < 120; i++) add.run(String(i), clock - 5 * DAY - i * MIN, clock - 6.99 * DAY - Math.floor(i / 2) * 60 * MIN)
+  const seen = alertsView(clock)
+  assert.ok(seen.length > 0 && seen.length < 10)
+  let more = true
+  let pages = 0
+  while (more) {
+    const last = seen.at(-1)!
+    const page = olderAlerts(last.resolvedAt!, last.id)
+    seen.push(...page.alerts)
+    more = page.more
+    pages++
+  }
+  assert.equal(pages, 3)
+  assert.deepEqual(seen.map((a) => Number(a.value)), Array.from({ length: 120 }, (_, i) => i))
 })
 
 test('how long a service was Down survives a restart, without the time it was Unknown', () => {

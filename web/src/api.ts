@@ -1,6 +1,7 @@
 // The Dashboard's view of Sentinel: polled state, the live feed and API calls.
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type {
+  Alert,
   BackupSettings,
   BackupView,
   History,
@@ -51,6 +52,7 @@ async function call<T>(method: string, path: string, body?: unknown, headers: Re
 
 export const api = {
   ack: (id: number) => call('POST', `/api/alerts/${id}/ack`).then(refreshState),
+  olderAlerts: (before: number, id: number) => call<{ alerts: Alert[]; more: boolean }>('GET', `/api/alerts/older?before=${before}&id=${id}`),
   /** One Alert's subject, or a whole rule. */
   snooze: (what: { alert: number } | { rule: string }, hours: number) => call('POST', '/api/snoozes', { ...what, hours }).then(refreshState),
   /** 0 ends it. */
