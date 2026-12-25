@@ -115,13 +115,13 @@ export interface WakeIo {
 const REAL: WakeIo = { send: sendPacket, look, sleep, now: Date.now }
 
 /** One at a time, wherever it is started. `done` gives the message to show at the end. */
-export function startWake(from: 'Dashboard' | 'Discord', io: WakeIo = REAL): { message: string; done: Promise<string> } {
+export function startWake(from: 'the Dashboard' | 'Discord' | 'the app', io: WakeIo = REAL): { message: string; done: Promise<string> } {
   const name = ENV.homePcName
   if (!configured()) throw new WakeError('No PC to wake is set up')
   if (wake && !wake.endedAt) throw new WakeError(`${name} is already being woken`)
   const w: HomePcWake = { startedAt: io.now(), endedAt: null, result: null, message: `Waking ${name}…` }
   wake = w
-  log.info(`Wake of the Home PC started from ${from === 'Discord' ? 'Discord' : 'the Dashboard'}`)
+  log.info(`Wake of the Home PC started from ${from}`)
   changed()
   const seconds = () => Math.round((io.now() - w.startedAt) / 1000)
   const end = (result: NonNullable<HomePcWake['result']>, message: string) => {

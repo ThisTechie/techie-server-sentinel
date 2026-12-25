@@ -71,6 +71,7 @@ export const api = {
   phones: () => call<PhonesView>('GET', '/api/phones'),
   testPhone: (id: string) => call<PhonesView>('POST', `/api/phones/${id}/test`),
   removePhone: (id: string) => call<PhonesView>('DELETE', `/api/phones/${id}`),
+  unpairPhone: (id: string) => call<PhonesView>('DELETE', `/api/remote/${id}`),
   backup: () => call<BackupView>('GET', '/api/backup'),
   saveBackup: (s: BackupSettings) => call<BackupView>('PUT', '/api/backup', s),
   pauseBackup: (days: number) => call<BackupView>('POST', '/api/backup/pause', { days }),

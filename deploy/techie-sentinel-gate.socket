@@ -1,0 +1,10 @@
+[Unit]
+Description=Where Tailscale Funnel hands over requests from the internet for the Gate
+
+[Socket]
+# Only root, and so Tailscale, can connect to it from this side.
+ListenStream=/run/techie-sentinel-gate.sock
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

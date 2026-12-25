@@ -15,6 +15,7 @@ import { buildReport, type ReportKind } from './reports.ts'
 import { snapshot } from './snapshot.ts'
 import { endMaintenance, MAX_MINUTES, startMaintenance } from './maintenance.ts'
 import { DecisionError, decide, mediaConfigured, mediaView, NeedsConfirmation, PROFILES, requestersView } from './media.ts'
+import { PairingError, pairPhone, unpairPhone } from './remotePhones.ts'
 import { PhoneError, phonesView, removePhone, savePhone, testPhone } from './phone.ts'
 import type { HistoryRange, MediaQuality, Settings, SettingsPayload } from './types.ts'
 import { checkDueSources } from './updates.ts'
@@ -107,6 +108,7 @@ function settingsPayload(): SettingsPayload {
       botTokenSet: !!ENV.discordToken,
       deadmanSet: !!ENV.deadmanUrl,
       deadmanLastPing: kvGet<number>('deadman.lastPing'),
+      gate: ENV.gateDir ? '443/phone' : null,
     },
   }
 }
@@ -272,7 +274,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   }
   if (route === 'POST /api/home-pc/wake') {
     try {
-      startWake('Dashboard')
+      startWake('the Dashboard')
     } catch (e) {
       if (e instanceof WakeError) throw new HttpError(409, e.message)
       throw e
@@ -293,6 +295,19 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       throw e
     }
     if (!isTest) log.info(`Phones: ${req.method === 'PUT' ? 'saved' : 'removed'} one`)
+    return send(res, 200, phonesView())
+  }
+  if ((m = url.pathname.match(/^\/api\/remote\/([\w-]+)$/))) {
+    if (req.method === 'PUT') {
+      try {
+        pairPhone(m[1], await readJson(req))
+      } catch (e) {
+        if (e instanceof PairingError) throw new HttpError(400, e.message)
+        throw e
+      }
+    } else if (req.method !== 'DELETE') throw new HttpError(405, 'Method not allowed')
+    else if (!unpairPhone(m[1])) throw new HttpError(404, 'No such phone')
+    log.info(`Phones: ${req.method === 'PUT' ? 'paired' : 'unpaired'} one`)
     return send(res, 200, phonesView())
   }
   if (route === 'POST /api/updates/check') {
@@ -319,16 +334,17 @@ function serveStatic(res: http.ServerResponse, pathname: string): void {
 
 export function startHttp(): http.Server {
   const server = http.createServer(async (req, res) => {
-    const url = new URL(req.url ?? '/', 'http://x')
     try {
       if (exposureState().selfExposed) throw new HttpError(503, 'The Dashboard is published to the internet by Tailscale Funnel, so Sentinel refuses to serve it.')
       authorise(req)
+      const url = URL.parse(req.url ?? '/', 'http://x')
+      if (!url) throw new HttpError(400, 'Bad address')
       if (url.pathname.startsWith('/api/')) await api(req, res, url)
       else if (req.method === 'GET' || req.method === 'HEAD') serveStatic(res, url.pathname)
       else throw new HttpError(405, 'Method not allowed')
     } catch (e) {
       const status = e instanceof HttpError ? e.status : 500
-      if (status === 500) log.error(`${req.method} ${url.pathname}:`, e)
+      if (status === 500) log.error(`${req.method} ${req.url?.split('?')[0]}:`, e)
       if (!res.headersSent) send(res, status, { error: e instanceof HttpError ? e.message : 'Internal error' })
       else res.end()
     }

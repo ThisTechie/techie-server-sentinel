@@ -209,6 +209,14 @@ _Avoid_: Boot, start, power on, ping
 An Android device on which the Operator has turned Alerts on in Sentinel's app. It gets every Alert, even when it is not on the tailnet.
 _Avoid_: Device, client, subscriber
 
+**Gate**:
+The only part of Sentinel that the internet can reach: a separate, powerless program that passes on what a Paired Phone has signed. It is a Public Exposure, and needs approving like one.
+_Avoid_: Proxy, gatekeeper, public API
+
+**Paired Phone**:
+An Android device that may use Sentinel through the Gate, known by its public keys. Being paired and getting Alerts are separate: a device can be either, or both.
+_Avoid_: Trusted device, registered phone
+
 ### ThisTechie AI
 
 **ThisTechie AI**:

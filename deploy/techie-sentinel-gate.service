@@ -1,0 +1,49 @@
+[Unit]
+Description=The Gate - checks that requests from the internet were signed by a paired phone
+Requires=techie-sentinel-gate.socket
+After=techie-sentinel-gate.socket
+
+[Service]
+Environment=GATE_DIR=/var/lib/techie-sentinel-gate
+ExecStart=/usr/bin/node /usr/local/lib/techie-sentinel-gate/gate.mjs
+Restart=on-failure
+RestartSec=5
+
+# This is the one part the internet reaches, so it gets nothing it does not need (ADR-0011):
+# its own user, no network, nothing to write to, and only Sentinel's socket and the phones' public keys to read.
+User=sentinel-gate
+Group=sentinel-gate
+SupplementaryGroups=
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/run/docker.sock -/run/user -/mnt -/media -/srv
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateMounts=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+UMask=0077
+MemoryMax=192M
+TasksMax=32
+CPUQuota=50%

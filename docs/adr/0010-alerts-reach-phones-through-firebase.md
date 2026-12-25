@@ -1,5 +1,7 @@
 # Alerts reach the Operator's phones through Firebase, encrypted
 
+> Extended by ADR-0011: the app can also be used without the tailnet, through the Gate. The Dashboard still cannot.
+
 The Operator's Android app shows Sentinel beside their Fitbit Air. It reads and acts through the Dashboard's API over the tailnet, like a browser (ADR-0004). Alerts are different: they have to arrive while Tailscale is off on the phone, and buzz the band.
 
 Sentinel therefore sends each Alert event out through Firebase Cloud Messaging. Nothing new listens on the Host, and nothing is published to the internet.

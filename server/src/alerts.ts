@@ -3,6 +3,7 @@ import { backupHits } from './backup.ts'
 import { RULES } from './config.ts'
 import { db, getSettings } from './db.ts'
 import { exposureState } from './exposure.ts'
+import { justPaired } from './remotePhones.ts'
 import { latest, netdataOk, ring } from './live.ts'
 import { isHeld } from './maintenance.ts'
 import { mediaHits } from './media.ts'
@@ -164,6 +165,7 @@ function evaluators(now: number): Record<string, Evaluator> {
       if (!ex.checkedAt || ex.error) return null
       return ex.exposures.filter((e) => !e.approved).map((e) => ({ subjectKey: e.address, subject: `:${e.address}`, value: `Publishes ${e.serves}` }))
     },
+    phone_paired: () => justPaired(now).map((p) => ({ subjectKey: `${p.id} ${p.added_at}`, subject: p.name, value: "Can now be used without Tailscale. If this wasn't you, remove it in Settings, Phones" })),
     netdata_down: () => (ring.length === 0 && process.uptime() < 60 ? null : netdataOk() ? [] : [{ subjectKey: 'netdata', subject: 'Netdata', value: 'No metrics' }]),
     ...Object.fromEntries(RULES.filter((r) => r.id.startsWith('request_')).map((r) => [r.id, () => mediaHits(r.id)])),
   }

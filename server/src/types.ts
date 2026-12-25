@@ -349,7 +349,7 @@ export interface SettingsPayload {
   discordChannels: { id: string; name: string }[]
   discordGuilds: { id: string; name: string; channels: { id: string; name: string; canPost: boolean }[] }[]
   mediaConfigured: boolean
-  access: { address: string; login: string; botTokenSet: boolean; deadmanSet: boolean; deadmanLastPing: number | null }
+  access: { address: string; login: string; botTokenSet: boolean; deadmanSet: boolean; deadmanLastPing: number | null; /** Where the Gate is published, if there is one: shown for approval before Funnel does so. */ gate: string | null }
 }
 
 // ---------- media requests (docs/spec.md §16) ----------
@@ -466,6 +466,14 @@ export interface PhonesView {
   phones: { id: string; name: string; addedAt: number; lastSentAt: number | null }[]
   /** Since when an Alert message has been waiting for Firebase to take it. */
   waitingSince: number | null
+  remote: RemoteView
+}
+
+/** Phones that may be used without the tailnet (spec §20). */
+export interface RemoteView {
+  /** Where the Gate is, or null if there is none. */
+  address: string | null
+  phones: { id: string; name: string; addedAt: number; lastUsedAt: number | null }[]
 }
 
 // ---------- backups (spec §17) ----------

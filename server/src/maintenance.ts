@@ -10,7 +10,7 @@ export interface Maintenance {
 }
 
 /** These are never held: planned work does not explain them, and waiting makes them worse. */
-export const URGENT = ['vpn_leak', 'public_exposure', 'drive_health']
+export const URGENT = ['vpn_leak', 'public_exposure', 'phone_paired', 'drive_health']
 export const MAX_MINUTES = 24 * 60
 
 const KEY = 'maintenance'

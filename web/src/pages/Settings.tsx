@@ -97,6 +97,16 @@ function Phones() {
           <button className="btn" onClick={() => window.confirm(`Stop sending Alerts to ${p.name}?`) && run(api.removePhone(p.id))}>Remove</button>
         </div>
       ))}
+      <h2>Without Tailscale <span className="aside">Phones that can use Sentinel from the internet</span></h2>
+      {view && !view.remote.address && <p className="muted">Not set up. The README's "Phone without Tailscale" section says how.</p>}
+      {view?.remote.address && !view.remote.phones.length && <p className="muted">No phones yet. Turn on Use without Tailscale in the app to add one.</p>}
+      {view?.remote.phones.map((p) => (
+        <div key={p.id} style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', padding: '8px 0' }}>
+          <span style={{ flex: 1 }}>{p.name} <span className="muted">Added {ago(p.addedAt)}, last used {ago(p.lastUsedAt)}</span></span>
+          <button className="btn" onClick={() => window.confirm(`Stop ${p.name} from using Sentinel without Tailscale?`) && run(api.unpairPhone(p.id), `${p.name} can no longer be used without Tailscale.`)}>Remove</button>
+        </div>
+      ))}
+      {!!view?.remote.phones.length && <p className="muted">If you lose a phone, remove it here and above. It stops working at once.</p>}
     </>
   )
 }
@@ -171,7 +181,7 @@ export default function Settings() {
     </Field>
   )
 
-  const exposureKeys = [...new Set([...snap.exposures.map((e) => e.address), ...draft.approvedExposures])]
+  const exposureKeys = [...new Set([...snap.exposures.map((e) => e.address), ...draft.approvedExposures, ...(payload.access.gate ? [payload.access.gate] : [])])]
   const dashKey = (k: string) => k.split('/')[0] === payload.access.address.split(':').pop()
 
   return (

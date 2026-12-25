@@ -56,6 +56,13 @@ test('only the Operator, at the Dashboard address, gets in', async () => {
   assert.equal(fs.statSync(socket).mode & 0o777, 0o600)
 })
 
+test('an address that cannot be read is answered, and only the Operator learns why', async () => {
+  for (const url of ['//', '//[', 'http://x:99999/']) {
+    assert.equal((await ask('GET', url, VIA)).status, 400)
+    assert.equal((await ask('GET', url, { ...VIA, 'tailscale-user-login': 'other@example.com' })).status, 403)
+  }
+})
+
 test('changes are accepted only from the Dashboard itself', async () => {
   const body = { rule: 'cpu_temp', hours: 1 }
   assert.equal((await ask('POST', '/api/snoozes', { ...VIA, origin: 'https://host.example.ts.net:8445' }, body)).status, 200)

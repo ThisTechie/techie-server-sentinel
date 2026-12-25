@@ -8,6 +8,7 @@ import { ENV } from './config.ts'
 import { db } from './db.ts'
 import { onMaintenance } from './maintenance.ts'
 import { phoneOutbox, type Delivery, type DeliveryResult } from './outbox.ts'
+import { remoteView } from './remotePhones.ts'
 import type { PhoneClient, PhonesView } from './types.ts'
 import { errMsg, fetchWithTimeout, log } from './util.ts'
 
@@ -81,6 +82,7 @@ export function phonesView(): PhonesView {
     client: setup?.client ?? null,
     phones: phones().map((p) => ({ id: p.id, name: p.name, addedAt: p.added_at, lastSentAt: p.last_sent_at })),
     waitingSince: phoneOutbox.oldestQueued(),
+    remote: remoteView(),
   }
 }
 
@@ -104,11 +106,11 @@ export function removePhone(id: string): boolean {
 
 // ---------- what a message says ----------
 
-/** AES-256-GCM: a random 12-byte nonce, the ciphertext, then the 16-byte tag, in base64. Bound to one phone. */
-export function seal(plain: string, key: string, phoneId: string): string {
+/** AES-256-GCM: a random 12-byte nonce, the ciphertext, then the 16-byte tag, in base64. Bound to what it is for, such as one phone. */
+export function seal(plain: string, key: string, boundTo: string): string {
   const nonce = randomBytes(12)
   const c = createCipheriv('aes-256-gcm', Buffer.from(key, 'base64'), nonce)
-  c.setAAD(Buffer.from(phoneId))
+  c.setAAD(Buffer.from(boundTo))
   return Buffer.concat([nonce, c.update(plain, 'utf8'), c.final(), c.getAuthTag()]).toString('base64')
 }
 

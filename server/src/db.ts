@@ -40,6 +40,12 @@ CREATE TABLE IF NOT EXISTS phones (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, token TEXT NOT NULL, key TEXT NOT NULL,
   added_at INTEGER NOT NULL, last_sent_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS remote_phones (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, daily TEXT NOT NULL, confirmed TEXT NOT NULL, reply_key TEXT NOT NULL,
+  added_at INTEGER NOT NULL, last_used_at INTEGER
+);
+-- Requests from phones that have been carried out, so that none is carried out twice.
+CREATE TABLE IF NOT EXISTS remote_used (id TEXT PRIMARY KEY, until INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS subject_snoozes (
   rule TEXT NOT NULL, subject_key TEXT NOT NULL, subject TEXT NOT NULL, until INTEGER NOT NULL,
   PRIMARY KEY (rule, subject_key)
