@@ -15,6 +15,7 @@ import { buildReport, type ReportKind } from './reports.ts'
 import { snapshot } from './snapshot.ts'
 import { endMaintenance, MAX_MINUTES, startMaintenance } from './maintenance.ts'
 import { DecisionError, decide, mediaConfigured, mediaView, NeedsConfirmation, PROFILES, requestersView } from './media.ts'
+import { PhoneError, phonesView, removePhone, savePhone, testPhone } from './phone.ts'
 import type { HistoryRange, MediaQuality, Settings, SettingsPayload } from './types.ts'
 import { checkDueSources } from './updates.ts'
 import { errMsg, log } from './util.ts'
@@ -277,6 +278,22 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       throw e
     }
     return send(res, 202, { ok: true })
+  }
+  if (route === 'GET /api/phones') return send(res, 200, phonesView())
+  if ((m = url.pathname.match(/^\/api\/phones\/([\w-]+)(\/test)?$/))) {
+    const [, id, isTest] = m
+    try {
+      if (req.method === 'PUT' && !isTest) savePhone(id, await readJson(req))
+      else if (req.method === 'POST' && isTest) await testPhone(id)
+      else if (req.method === 'DELETE' && !isTest) {
+        if (!removePhone(id)) throw new HttpError(404, 'No such phone')
+      } else throw new HttpError(405, 'Method not allowed')
+    } catch (e) {
+      if (e instanceof PhoneError) throw new HttpError(isTest ? 409 : 400, e.message)
+      throw e
+    }
+    if (!isTest) log.info(`Phones: ${req.method === 'PUT' ? 'saved' : 'removed'} one`)
+    return send(res, 200, phonesView())
   }
   if (route === 'POST /api/updates/check') {
     void checkDueSources(true)

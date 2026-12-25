@@ -449,6 +449,25 @@ export interface MediaRequester {
   reachable: boolean | null
 }
 
+// ---------- phones (spec §19) ----------
+
+/** What the app needs in order to be sent messages through Firebase. None of it is secret. */
+export interface PhoneClient {
+  projectId: string
+  senderId: string
+  appId: string
+  apiKey: string
+}
+
+export interface PhonesView {
+  /** False until both Firebase files are set up on the Host. */
+  configured: boolean
+  client: PhoneClient | null
+  phones: { id: string; name: string; addedAt: number; lastSentAt: number | null }[]
+  /** Since when an Alert message has been waiting for Firebase to take it. */
+  waitingSince: number | null
+}
+
 // ---------- backups (spec §17) ----------
 
 export type BackupSchedule = '6h' | '12h' | 'daily' | 'twice-weekly' | 'weekly'

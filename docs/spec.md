@@ -257,6 +257,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 5. **Updates:** Pending Updates grouped by Update Source, with Security Updates and Reboot Required highlighted. An info button on each shows how to apply it (§6).
 6. **Settings:**
    - Alert rules, Notifications (Mention Policy, reminders, Discord channels and Operator ID), and Reports.
+   - Phones that are sent Alerts (§19), with a test and Remove.
    - Watched services and groups, Storage thresholds, and Approved Exposures.
    - Sensor names and visibility, and check intervals.
    - A read-only Access and secrets section.
@@ -288,6 +289,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | Alerts | for good |
 | Update snapshots | 90 days |
 | Alert messages waiting for Discord | 7 days |
+| Alert messages waiting for a phone | 1 day |
 | Volume and Network Mount samples | every 10 minutes for 8 days, then one an hour for good |
 | Settings | indefinitely |
 
@@ -495,3 +497,14 @@ Measured in December 2026: Tailscale showed the PC as offline within 10 s of a s
 3. The result is shown where it was asked for, and in the top bar: for a minute if it worked, and for 10 minutes if it did not, or until the PC is Awake after all. It is also logged, but not in Reports.
 
 If the PC already looked Awake, the packets are sent and the message says that the effect cannot be known. Only one Wake runs at a time, and a restart of Sentinel ends it.
+
+## 19. Phones
+
+Optional. The Operator's Android app reads and acts through the Dashboard's API over the tailnet. Alerts are sent to it through Firebase Cloud Messaging, so that they arrive without the tailnet (ADR-0010). Without both Firebase files in `.env`, this is off.
+
+- **Adding a phone.** The app registers over the tailnet with an ID, a name, its Firebase address and a key it made. Up to 5 phones. The API never returns the address or the key.
+- **What is sent.** Every Alert event: fired, escalated, reminder, acknowledged and resolved. The first three are urgent. The content is encrypted with AES-256-GCM and bound to the phone's ID.
+- **Waiting.** Messages wait in the database, in a queue apart from Discord's, for up to a day. One may be sent twice rather than lost, and the app ignores an ID it has seen.
+- **Maintenance** holds them as it does Discord's. Afterwards, what is still Firing is sent. Phones get no summary, so Alerts that came and went are left out.
+- **Removing.** In Settings, Phones, or in the app. A phone that Firebase no longer knows is removed by itself.
+- The Mention Policy is for Discord only. The app has its own choices for what buzzes.

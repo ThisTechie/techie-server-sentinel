@@ -87,6 +87,18 @@ Sentinel can show whether a PC on the home network is awake, and wake it with Wa
 
 Wake on LAN does not cross routers, so the Host must be on the same network as the PC.
 
+## Phone
+
+Sentinel can send Alerts to its Android app, which also buzzes a Fitbit Air. They arrive with Tailscale off, through Firebase, encrypted so that Google cannot read them ([ADR-0010](docs/adr/0010-alerts-reach-phones-through-firebase.md)).
+
+1. At https://console.firebase.google.com, create a project. It is free, and Google Analytics is not needed.
+2. Add an Android app to it with the package name `com.thistechie.sentinel`, and download `google-services.json`. Skip the steps about changing the app.
+3. In Project settings, Service accounts, press Generate new private key.
+4. Copy both files to the Host, outside this repository, and run `chmod 600` on them. Set `SENTINEL_FCM_CLIENT` to the first and `SENTINEL_FCM_SERVICE_ACCOUNT` to the second in `.env`, with full paths, then restart Sentinel.
+5. On the phone, with Tailscale on, open the app's Server tab and enter the Dashboard's address. Then turn on Alerts in its settings and send a test.
+
+Settings, Phones lists the phones and can remove one, for example if it is lost.
+
 ## Development
 
 ```sh

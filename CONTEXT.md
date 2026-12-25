@@ -203,6 +203,12 @@ _Avoid_: Down (a Watched Service's Status), offline
 One confirmed attempt by the Operator to bring the Home PC to Awake. It succeeds when the Home PC goes from not Awake to Awake, and otherwise ends without a result after a set time. If the Home PC already looked Awake, the result cannot be known. Only one can be in progress, wherever it was started.
 _Avoid_: Boot, start, power on, ping
 
+### Phones
+
+**Phone**:
+An Android device on which the Operator has turned Alerts on in Sentinel's app. It gets every Alert, even when it is not on the tailnet.
+_Avoid_: Device, client, subscriber
+
 ### ThisTechie AI
 
 **ThisTechie AI**:

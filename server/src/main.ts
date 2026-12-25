@@ -10,6 +10,7 @@ import { startSampler } from './live.ts'
 import { tickMaintenance } from './maintenance.ts'
 import { pollMedia } from './media.ts'
 import { oldestQueued } from './outbox.ts'
+import { startPhones } from './phone.ts'
 import { dueReports, markSent } from './reports.ts'
 import { runChecks } from './services.ts'
 import { refreshSmart, sampleVolumes } from './storage.ts'
@@ -96,6 +97,7 @@ if (ENV.deadmanUrl) {
 
 const server = startHttp()
 void startDiscord()
+startPhones()
 
 let stopping = false
 async function shutdown(signal: string): Promise<void> {

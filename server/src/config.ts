@@ -34,6 +34,9 @@ export const ENV = {
   tailnetName: env('SENTINEL_TAILNET_NAME', 'localhost'),
   discordToken: env('DISCORD_TOKEN'),
   deadmanUrl: env('HEALTHCHECK_URL'),
+  /** Firebase, for messages to the Operator's phones (ADR-0010): the key file Sentinel signs in with, and the app's google-services.json. */
+  fcmServiceAccount: env('SENTINEL_FCM_SERVICE_ACCOUNT'),
+  fcmClient: env('SENTINEL_FCM_CLIENT'),
   netdataUrl: env('NETDATA_URL', 'http://127.0.0.1:19999'),
   lanInterface: env('SENTINEL_LAN_IF', 'eth0'),
   /** The Home PC: its Tailscale device name, and its network card's address. Both are needed (ADR-0009). */
