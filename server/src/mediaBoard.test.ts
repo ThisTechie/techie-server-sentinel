@@ -25,6 +25,8 @@ test('Media Board: Funnel, Unknown and the headline', () => {
   assert.deepEqual(overall({}, { jellyfin: false, seerr: true }), ['down', 'down', 'up'])
   assert.deepEqual(overall({}, { jellyfin: true, seerr: false }), ['degraded', 'up', 'down'])
   assert.deepEqual(overall({}, null), ['up', 'up', 'up'])
+  assert.deepEqual(overall({ 'jellyfin-public': 'down' }), ['down', 'down', 'up'])
+  assert.deepEqual(overall({ 'seerr-public': 'down' }), ['degraded', 'up', 'down'])
   assert.deepEqual(overall({ jellyfin: 'unknown' }), ['unknown', 'unknown', 'up'])
   assert.equal(at({ jellyfin: 'down', seerr: 'down' }).headline, 'Jellyfin is offline.')
   assert.equal(at({ qbittorrent: 'down' }).headline, 'You can still make requests, but new titles will be delayed.')

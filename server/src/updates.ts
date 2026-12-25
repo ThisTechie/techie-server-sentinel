@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import { db, getSettings, kvGet, kvSet } from './db.ts'
 import { inspectContainer, inspectImage, listContainers, type DockerInspect } from './docker.ts'
 import { howToAll, howToFor } from './howto.ts'
@@ -27,7 +28,7 @@ const results = new Map<SourceId, SourceResult>(
   (Object.keys(NAMES) as SourceId[]).map((id) => [id, kvGet<SourceResult>(`updates.${id}`) ?? { updates: [], lastChecked: null, error: null }]),
 )
 
-/** When each Security Update was first seen, so "pending for N hours" survives restarts. */
+/** When each package first had a Security Update waiting, so "pending for N hours" survives restarts. */
 const firstSeen: Record<string, number> = kvGet<Record<string, number>>('updates.firstSeen') ?? {}
 
 // ---------- apt ----------
@@ -49,12 +50,24 @@ async function checkApt(): Promise<PendingUpdate[]> {
   return parseAptSimulation(r.stdout)
 }
 
+/**
+ * When the wait for a reboot began. Every package that needs one rewrites the marker file, so its
+ * time alone would keep starting the wait again.
+ */
+export function firstMarked(stored: number | null, marker: number | null, bootedAt: number): number | null {
+  if (marker === null) return null
+  return stored !== null && stored >= bootedAt ? Math.min(stored, marker) : marker
+}
+
+let rebootSince = kvGet<number | null>('updates.rebootSince')
 export function rebootRequiredSince(): number | null {
+  let marker: number | null = null
   try {
-    return fs.statSync('/var/run/reboot-required').mtimeMs
-  } catch {
-    return null
-  }
+    marker = fs.statSync('/var/run/reboot-required').mtimeMs
+  } catch {}
+  const since = firstMarked(rebootSince, marker, Date.now() - os.uptime() * 1000)
+  if (since !== rebootSince) kvSet('updates.rebootSince', (rebootSince = since))
+  return since
 }
 
 // ---------- firmware ----------
@@ -104,7 +117,7 @@ async function checkSnap(): Promise<PendingUpdate[]> {
 
 // ---------- container images: compare the local digest with the registry's for the same tag ----------
 
-function parseRef(ref: string): { registry: string; repo: string; tag: string } {
+export function parseRef(ref: string): { registry: string; repo: string; tag: string } {
   let rest = ref.split('@')[0]
   let tag = 'latest'
   const lastColon = rest.lastIndexOf(':')
@@ -115,8 +128,9 @@ function parseRef(ref: string): { registry: string; repo: string; tag: string } 
   const first = rest.split('/')[0]
   let registry = 'registry-1.docker.io'
   if (rest.includes('/') && (first.includes('.') || first.includes(':') || first === 'localhost')) {
-    registry = first
+    registry = first === 'docker.io' ? registry : first
     rest = rest.slice(first.length + 1)
+    if (first === 'docker.io' && !rest.includes('/')) rest = `library/${rest}`
   } else if (!rest.includes('/')) {
     rest = `library/${rest}`
   }
@@ -130,28 +144,101 @@ const MANIFEST_TYPES = [
   'application/vnd.oci.image.manifest.v1+json',
 ].join(', ')
 
-async function remoteDigest(registry: string, repo: string, tag: string): Promise<string> {
-  const url = `https://${registry}/v2/${repo}/manifests/${tag}`
-  let r = await fetchWithTimeout(url, { method: 'HEAD', headers: { Accept: MANIFEST_TYPES } }, 10_000)
-  if (r.status === 401) {
-    const challenge = r.headers.get('www-authenticate') ?? ''
-    const params = Object.fromEntries([...challenge.matchAll(/(\w+)="([^"]*)"/g)].map((m) => [m[1], m[2]]))
-    if (!params.realm) throw new Error(`${registry}: no auth realm`)
-    const q = new URLSearchParams({ service: params.service ?? '', scope: params.scope ?? `repository:${repo}:pull` })
-    const tok = await fetchJson<{ token?: string; access_token?: string }>(`${params.realm}?${q}`, {}, 10_000)
-    r = await fetchWithTimeout(url, { method: 'HEAD', headers: { Accept: MANIFEST_TYPES, Authorization: `Bearer ${tok.token ?? tok.access_token}` } }, 10_000)
+interface Repo {
+  registry: string
+  repo: string
+  token?: string
+}
+
+/** One lost connection should not hide an update until the next day's check. */
+export async function twice<T>(f: () => Promise<T>, waitMs = 2000): Promise<T> {
+  try {
+    return await f()
+  } catch {
+    await new Promise((r) => setTimeout(r, waitMs))
+    return f()
   }
-  if (!r.ok) throw new Error(`${registry}/${repo}:${tag}: HTTP ${r.status}`)
-  const d = r.headers.get('docker-content-digest')
-  if (!d) throw new Error(`${registry}/${repo}:${tag}: no digest`)
+}
+
+/** Asks a registry, signing in anonymously when it wants a token. */
+async function registryGet(r: Repo, path: string, method = 'GET'): Promise<Response> {
+  const url = path.startsWith('https://') ? path : `https://${r.registry}/v2/${r.repo}/${path}`
+  const ask = () => twice(() => fetchWithTimeout(url, { method, headers: { Accept: MANIFEST_TYPES, ...(r.token ? { Authorization: `Bearer ${r.token}` } : {}) } }, 15_000))
+  let res = await ask()
+  if (res.status === 401 && !r.token) {
+    const params = Object.fromEntries([...(res.headers.get('www-authenticate') ?? '').matchAll(/(\w+)="([^"]*)"/g)].map((m) => [m[1], m[2]]))
+    if (!params.realm) throw new Error(`${r.registry}: no auth realm`)
+    const q = new URLSearchParams({ service: params.service ?? '', scope: params.scope ?? `repository:${r.repo}:pull` })
+    const tok = await twice(() => fetchJson<{ token?: string; access_token?: string }>(`${params.realm}?${q}`, {}, 10_000))
+    r.token = tok.token ?? tok.access_token
+    res = await ask()
+  }
+  if (!res.ok) throw new Error(`${r.registry}/${r.repo}: HTTP ${res.status}`)
+  return res
+}
+
+async function remoteDigest(r: Repo, tag: string): Promise<string> {
+  const d = (await registryGet(r, `manifests/${tag}`, 'HEAD')).headers.get('docker-content-digest')
+  if (!d) throw new Error(`${r.registry}/${r.repo}:${tag}: no digest`)
   return d
+}
+
+/** Tags written like `tag` but with higher numbers, highest first: 5.3.0 finds 5.3.1, and v3 finds v4. */
+export function newerTags(tag: string, all: string[]): string[] {
+  if (!/\d/.test(tag)) return []
+  const shape = new RegExp(`^${tag.replace(/[^\w]/g, '\\$&').replace(/\d+/g, '\\d+')}$`)
+  const numbers = (t: string) => (t.match(/\d+/g) ?? []).map(Number)
+  const compare = (a: string, b: string) => {
+    const [x, y] = [numbers(a), numbers(b)]
+    const i = x.findIndex((n, k) => n !== y[k])
+    return i < 0 ? 0 : x[i] - y[i]
+  }
+  return all.filter((t) => shape.test(t) && compare(t, tag) > 0).sort((a, b) => compare(b, a))
+}
+
+async function allTags(r: Repo): Promise<string[]> {
+  const tags: string[] = []
+  let path: string | null = 'tags/list?n=1000'
+  // Some images have over 16,000 tags. The limit only stops a registry that never ends its list.
+  for (let page = 0; path && page < 60; page++) {
+    const res: Response = await registryGet(r, path)
+    tags.push(...(((await res.json()) as { tags?: string[] | null }).tags ?? []))
+    const next = res.headers.get('link')?.match(/<([^>]+)>;\s*rel="?next/)?.[1]
+    const url: URL | null = next ? new URL(next, `https://${r.registry}`) : null
+    path = url && url.protocol === 'https:' && url.hostname === r.registry ? url.href : null
+  }
+  return tags
+}
+
+interface Manifest {
+  manifests?: { digest: string; platform?: { architecture?: string; os?: string } }[]
+  config?: { digest: string }
+}
+
+async function builtAt(r: Repo, tag: string): Promise<number> {
+  let m = (await (await registryGet(r, `manifests/${tag}`)).json()) as Manifest
+  const arch = process.arch === 'x64' ? 'amd64' : process.arch
+  const mine = m.manifests?.find((x) => x.platform?.os === 'linux' && x.platform.architecture === arch)
+  if (mine) m = (await (await registryGet(r, `manifests/${mine.digest}`)).json()) as Manifest
+  if (!m.config) return NaN
+  return Date.parse(((await (await registryGet(r, `blobs/${m.config.digest}`)).json()) as { created?: string }).created ?? '')
+}
+
+/**
+ * The newest version of an image, or null when it is the one in use. Some repositories keep tags from an
+ * old numbering, such as 20.04.1 beside 5.3.0, so a newer version must also have been built later.
+ */
+async function newerImage(r: Repo, tag: string, installedBuilt: number): Promise<string | null> {
+  if (!/\d/.test(tag)) return null
+  for (const t of newerTags(tag, await allTags(r)).slice(0, 8)) if ((await builtAt(r, t)) > installedBuilt) return t
+  return null
 }
 
 async function checkContainers(): Promise<PendingUpdate[]> {
   const containers = (await listContainers()).filter((c) => c.State === 'running')
   const ups: PendingUpdate[] = []
   const errors: string[] = []
-  const seen = new Map<string, boolean>()
+  const seen = new Map<string, { rebuilt: boolean; newer: string | null }>()
   const inspected = new Map<string, DockerInspect>()
   for (const c of containers) {
     const name = c.Names[0].replace(/^\//, '')
@@ -170,19 +257,28 @@ async function checkContainers(): Promise<PendingUpdate[]> {
       if (img.Config?.Labels?.['com.docker.compose.project']) continue
       const { registry, repo, tag } = parseRef(ref)
       const key = `${registry}/${repo}:${tag}`
-      let newer = seen.get(key)
-      if (newer === undefined) {
-        const remote = await remoteDigest(registry, repo, tag)
-        newer = !(img.RepoDigests ?? []).some((d) => d.endsWith(remote))
-        seen.set(key, newer)
+      let found = seen.get(key)
+      if (!found) {
+        const r: Repo = { registry, repo }
+        const remote = await remoteDigest(r, tag)
+        found = { rebuilt: !(img.RepoDigests ?? []).some((d) => d.endsWith(remote)), newer: null }
+        try {
+          found.newer = await newerImage(r, tag, Date.parse(img.Created ?? ''))
+        } catch (e) {
+          // A rebuilt image is still worth reporting when the list of versions cannot be read.
+          errors.push(`${name}: newer versions: ${errMsg(e)}`)
+        }
+        seen.set(key, found)
       }
-      if (newer) ups.push({ source: 'container', name, from: tag, to: `rebuilt ${tag} image`, compose: composeInfo(name, ins, inspected) })
+      const compose = composeInfo(name, ins, inspected)
+      if (found.newer) ups.push({ source: 'container', name, from: tag, to: found.newer, newTag: true, compose })
+      else if (found.rebuilt) ups.push({ source: 'container', name, from: tag, to: `rebuilt ${tag} image`, compose })
     } catch (e) {
       errors.push(`${name}: ${errMsg(e)}`)
     }
   }
   if (errors.length) log.warn('container image checks:', errors.join('; '))
-  if (errors.length === containers.length && containers.length) throw new Error(errors[0])
+  if (errors.length >= containers.length && containers.length && !ups.length) throw new Error(errors[0])
   return ups
 }
 
@@ -257,15 +353,46 @@ const CHECKERS: Record<SourceId, () => Promise<PendingUpdate[]>> = {
   netdata: checkNetdata,
 }
 
-export async function checkSource(id: SourceId): Promise<void> {
+/**
+ * Remembers when each package first had a Security Update waiting. The version is left out: a second
+ * update before the first is installed does not make the package any less overdue.
+ */
+export function noteSecurity(seen: Record<string, number>, source: string, updates: PendingUpdate[], now: number): void {
+  const waiting = new Set(updates.filter((u) => u.security).map((u) => `${source}:${u.name}`))
+  for (const [k, at] of Object.entries(seen)) {
+    if (!k.startsWith(`${source}:`) || waiting.has(k)) continue
+    // Until December 2026 the version was part of the key.
+    const name = [...waiting].find((w) => k.startsWith(`${w}:`))
+    if (name) seen[name] = Math.min(seen[name] ?? at, at)
+    delete seen[k]
+  }
+  for (const k of waiting) seen[k] ??= now
+}
+
+const checking = new Map<SourceId, Promise<void>>()
+/** Checks one source. A call while it is already being checked waits for that check. */
+export function checkSource(id: SourceId): Promise<void> {
+  let p = checking.get(id)
+  if (!p) checking.set(id, (p = runCheck(id).finally(() => checking.delete(id))))
+  return p
+}
+
+const FRESH_MS = 30 * 60_000
+/** Whether what is known about waiting Security Updates is recent. If not, checks again in the background. */
+export function confirmSecurity(now = Date.now()): boolean {
+  const stale = (Object.keys(NAMES) as SourceId[]).filter((id) => Object.keys(firstSeen).some((k) => k.startsWith(`${id}:`)) && now - (results.get(id)!.lastChecked ?? 0) > FRESH_MS)
+  for (const id of stale) void checkSource(id)
+  return !stale.length
+}
+
+async function runCheck(id: SourceId): Promise<void> {
   const prev = results.get(id)!
   try {
     const updates = await CHECKERS[id]()
     const now = Date.now()
     results.set(id, { updates, lastChecked: now, error: null })
     db.prepare('INSERT INTO update_snapshots (ts, source, json) VALUES (?, ?, ?)').run(now, id, JSON.stringify(updates))
-    for (const u of updates) if (u.security) firstSeen[`${u.source}:${u.name}:${u.to}`] ??= now
-    for (const k of Object.keys(firstSeen)) if (k.startsWith(`${id}:`) && !updates.some((u) => `${u.source}:${u.name}:${u.to}` === k)) delete firstSeen[k]
+    noteSecurity(firstSeen, id, updates, now)
     kvSet('updates.firstSeen', firstSeen)
   } catch (e) {
     results.set(id, { ...prev, lastChecked: Date.now(), error: errMsg(e) })

@@ -1,18 +1,21 @@
-import { evaluate } from './alerts.ts'
+import { evaluate, remindAgain } from './alerts.ts'
 import { ENV } from './config.ts'
 import { db, getSettings, kvSet, prune } from './db.ts'
-import { startDiscord, stopDiscord, sendReport } from './discord.ts'
+import { discordDownSince, startDiscord, stopDiscord, sendReport } from './discord.ts'
 import { checkExposure } from './exposure.ts'
+import { failUrl, healthProblems } from './health.ts'
 import { startHistory } from './history.ts'
 import { startHttp } from './http.ts'
 import { startSampler } from './live.ts'
+import { tickMaintenance } from './maintenance.ts'
 import { pollMedia } from './media.ts'
+import { oldestQueued } from './outbox.ts'
 import { dueReports, markSent } from './reports.ts'
 import { runChecks } from './services.ts'
 import { refreshSmart, sampleVolumes } from './storage.ts'
 import { checkDueSources } from './updates.ts'
 import { checkUsage } from './usage.ts'
-import { errMsg, every, fetchWithTimeout, log } from './util.ts'
+import { errMsg, every, fetchWithTimeout, lastDone, log } from './util.ts'
 
 log.info(`Techie Server Sentinel starting${ENV.dev ? ' in dev mode' : ''}`)
 if (!ENV.dev && !ENV.operatorLogin) {
@@ -25,21 +28,25 @@ startHistory()
 const iv = () => getSettings().intervals
 
 const jobs = [
-  every(() => iv().serviceSeconds * 1000, () => runChecks(false), 'service checks', 2000),
-  every(() => iv().synologySeconds * 1000, () => runChecks(true), 'Synology check', 3000),
+  every(() => iv().serviceSeconds * 1000, () => runChecks('normal'), 'service checks', 2000),
+  every(() => iv().synologySeconds * 1000, () => runChecks('synology'), 'Synology check', 3000),
+  // After the Funnel check and the first Service Checks, which it depends on.
+  every(() => iv().publicSeconds * 1000, () => runChecks('public'), 'public address checks', 15_000),
   every(() => iv().funnelMinutes * 60_000, checkExposure, 'Funnel check', 0),
   every(() => 10 * 60_000, () => checkDueSources(), 'update checks', 30_000),
   every(() => 10 * 60_000, () => sampleVolumes(), 'volume sampling', 15_000),
-  every(() => iv().smartHours * 3_600_000, refreshSmart, 'drive health', 5000),
+  every(() => iv().smartHours * 3_600_000, async () => void ((await refreshSmart()) && remindAgain('drive_health')), 'drive health', 5000),
   every(() => 30_000, pollMedia, 'media requests', 4000),
   every(() => 30_000, checkUsage, 'server use', 1000),
   every(() => 5000, () => evaluate(), 'alert evaluation', 20_000),
+  every(() => 5000, () => tickMaintenance(), 'maintenance', 21_000),
   every(
     () => 60_000,
     async () => {
       for (const kind of dueReports()) {
+        // A failure throws, and the Report stays due for the next try.
+        if (!(await sendReport(kind, true))) log.warn(`The ${kind} Report was due but Discord is not set up`)
         markSent(kind)
-        if (!(await sendReport(kind))) log.warn(`The ${kind} Report was due but Discord is not set up`)
       }
     },
     'reports',
@@ -48,12 +55,32 @@ const jobs = [
   every(() => 86_400_000, () => prune(), 'prune', 60_000),
 ]
 
+const startedAt = Date.now()
+const problems = () =>
+  healthProblems({
+    discordDownSince: discordDownSince(),
+    oldestQueued: oldestQueued(),
+    jobs: [
+      { name: 'service checks', lastDone: lastDone.get('service checks') ?? startedAt, allowedMs: iv().serviceSeconds * 3000 + 120_000 },
+      { name: 'alert evaluation', lastDone: lastDone.get('alert evaluation') ?? startedAt, allowedMs: 120_000 },
+    ],
+  })
+
 if (ENV.deadmanUrl) {
+  let reported = ''
   jobs.push(
     every(
       () => 60_000,
       async () => {
         try {
+          const failing = problems().join('. ')
+          if (failing !== reported) (failing ? log.error : log.info)(failing ? `Reporting failure to the dead-man's switch: ${failing}` : "Working again; the dead-man's switch is being told")
+          reported = failing
+          if (failing) {
+            const url = failUrl(ENV.deadmanUrl)
+            if (url) await fetchWithTimeout(url, { method: 'POST', body: failing }, 10_000)
+            return
+          }
           await fetchWithTimeout(ENV.deadmanUrl, {}, 10_000)
           kvSet('deadman.lastPing', Date.now())
         } catch (e) {

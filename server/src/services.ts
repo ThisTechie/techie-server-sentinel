@@ -1,10 +1,11 @@
 import fs from 'node:fs'
 import net from 'node:net'
 import { ENV } from './config.ts'
-import { getSettings, lastCheck, recordCheck, timeline, uptimePct } from './db.ts'
-import { inspectContainer } from './docker.ts'
+import { getSettings, recordCheck, restoreCheck, timeline, uptimePct } from './db.ts'
+import { dockerGet, inspectContainer } from './docker.ts'
 import { exposureState } from './exposure.ts'
 import { netdataInfo } from './netdata.ts'
+import { publicCheck } from './publicCheck.ts'
 import type { ServiceKind, Status, WatchedService } from './types.ts'
 import { errMsg, fetchJson, fetchWithTimeout, log, run } from './util.ts'
 
@@ -13,13 +14,21 @@ interface CheckOutcome {
   detail: string
 }
 
+export type Pace = 'normal' | 'synology' | 'public'
+
 interface ServiceDef {
   id: string
   name: string
   kind: ServiceKind
   feeds?: string
-  /** Checked on the Synology interval rather than the Service Check interval. */
-  slow?: boolean
+  /** Which interval it is checked on. Without one, the Service Check interval. */
+  pace?: Pace
+  /** False hides it, because there is nothing to watch. */
+  shown?: () => boolean
+  /** For a public address: the service behind it. */
+  behind?: string
+  /** False when the Operator has not set it up, so not knowing its Status is no problem. */
+  configured?: boolean
   check: () => Promise<CheckOutcome>
 }
 
@@ -191,6 +200,17 @@ export function downloaderOutcome(h: { status: string; problems: string[]; yt_dl
   return { status: 'up', detail: `Healthy, yt-dlp ${h.yt_dlp ?? 'version not checked yet'}` }
 }
 
+/** An app as visitors reach it, through Funnel. Watched only while its exposure is approved. */
+const published = (behind: string, name: string, key: string, path: string): ServiceDef => ({
+  id: `${behind}-public`,
+  name: `${name}, public address`,
+  kind: 'public',
+  pace: 'public',
+  behind,
+  shown: () => ENV.tailnetName.includes('.') && getSettings().approvedExposures.includes(key),
+  check: () => publicCheck(key, path),
+})
+
 export const SERVICES: ServiceDef[] = [
   {
     id: 'tailscale',
@@ -220,6 +240,25 @@ export const SERVICES: ServiceDef[] = [
       return { status: 'up', detail: n === 1 ? '1 public exposure, approved' : `${n} public exposures, all approved` }
     },
   },
+  {
+    id: 'docker',
+    name: 'Docker',
+    kind: 'systemd',
+    async check() {
+      const u = await systemdCheck(['docker'])
+      if (u.status !== 'up') return u
+      const t0 = performance.now()
+      try {
+        await dockerGet('/version')
+        return { status: 'up', detail: `Unit active, API answered in ${Math.round(performance.now() - t0)} ms` }
+      } catch (e) {
+        return { status: 'down', detail: `Unit active, but the API failed (${errMsg(e)})` }
+      }
+    },
+  },
+  published('jellyfin', 'Jellyfin', '443/jellyfin', '/jellyfin/health'),
+  published('seerr', 'Seerr', '8443/', '/api/v1/status'),
+  published('downloader', 'Techie Downloader', '443/downloader', '/downloader/'),
   { ...container('gluetun', 'gluetun', gluetunExtra), feeds: 'qbittorrent' },
   container('qbittorrent', 'qbittorrent', async (c) => {
     const gluetun = await inspectContainer('gluetun').catch(() => null)
@@ -321,7 +360,7 @@ export const SERVICES: ServiceDef[] = [
       }
     },
   },
-  { id: 'synology', name: 'Synology video', kind: 'mount', slow: true, check: synologyCheck },
+  { id: 'synology', name: 'Synology video', kind: 'mount', pace: 'synology', configured: !!(ENV.nasHost && ENV.nasMount), check: synologyCheck },
 ]
 
 // ---------- runner ----------
@@ -333,15 +372,28 @@ export function onServiceChange(f: (id: string, prev: ServiceState | undefined, 
 }
 
 for (const s of SERVICES) {
-  const last = lastCheck(s.id)
-  if (last) state.set(s.id, { status: last.status, detail: last.detail, lastCheck: last.ts, downStreak: 0, since: last.ts })
+  const last = restoreCheck(s.id)
+  if (last) state.set(s.id, { status: last.status, detail: last.detail, lastCheck: last.ts, downStreak: last.downStreak, since: last.since })
+}
+
+/** The services being watched, leaving out public addresses that are not approved. */
+export const shownServices = () => SERVICES.filter((d) => d.shown?.() !== false)
+
+/** What makes checking a service pointless, because it has an Alert of its own. */
+export function blockedBy(d: ServiceDef): string | null {
+  // Without Docker no container can be checked.
+  if (d.kind === 'container' && state.get('docker')?.status === 'down') return 'Docker'
+  if (!d.behind) return null
+  if (state.get(d.behind)?.status === 'down') return SERVICES.find((s) => s.id === d.behind)!.name
+  return ['down', 'degraded'].includes(state.get('tailscale')?.status ?? '') ? 'Tailscale' : null
 }
 
 async function runOne(def: ServiceDef): Promise<void> {
   let out: CheckOutcome
   try {
     out = await Promise.race([
-      def.check(),
+      // Unknown leaves the count of failed checks alone, so the public address is judged afresh afterwards.
+      def.behind && blockedBy(def) ? { status: 'unknown' as const, detail: `Not checked, because ${blockedBy(def)} has a problem` } : def.check(),
       new Promise<CheckOutcome>((r) => setTimeout(() => r({ status: 'unknown', detail: 'Service Check timed out' }), 20_000)),
     ])
   } catch (e) {
@@ -362,13 +414,13 @@ async function runOne(def: ServiceDef): Promise<void> {
   for (const f of listeners) f(def.id, prev, next)
 }
 
-export async function runChecks(slow: boolean): Promise<void> {
-  await Promise.all(SERVICES.filter((s) => !!s.slow === slow).map(runOne))
+export async function runChecks(pace: Pace): Promise<void> {
+  await Promise.all(shownServices().filter((s) => (s.pace ?? 'normal') === pace).map(runOne))
 }
 
 export function servicesView(): WatchedService[] {
   const settings = getSettings()
-  return SERVICES.map((d) => {
+  return shownServices().map((d) => {
     const s = state.get(d.id)
     return {
       id: d.id,

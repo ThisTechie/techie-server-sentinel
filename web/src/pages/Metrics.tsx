@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Chart, Legend, PALETTE } from '../components'
-import { api, fmt, lastOf, useHistory, useLive, useSnapshot, type Range } from '../api'
+import { ago, api, fmt, lastOf, useHistory, useLive, useSnapshot, type Range } from '../api'
 import { Loading } from './Overview'
 
 const RANGES: Range[] = ['15m', '1h', '6h', '24h', '7d']
@@ -168,7 +168,7 @@ export default function Metrics() {
             <dt>SMART verdict</dt><dd style={{ color: smart.health === 'Passed' ? 'var(--up)' : 'var(--down)', fontWeight: 600 }}>{smart.health}</dd>
             <dt>Wear</dt><dd>{fmt(smart.wearPct, 0, '%')} of rated endurance used</dd>
             <dt>Spare capacity</dt><dd>{fmt(smart.sparePct, 0, '%')}</dd>
-            <dt>Media errors</dt><dd>{smart.mediaErrors ?? '–'} in the last hour</dd>
+            <dt>Media errors</dt><dd>{smart.mediaErrors ? `${smart.mediaErrors}, last ${ago(smart.lastMediaErrorAt)}` : 'None seen'}</dd>
             <dt>Unsafe shutdowns</dt><dd>{smart.unsafeShutdowns?.toLocaleString() ?? '–'}</dd>
             <dt>Powered on</dt><dd>{smart.powerOnHours === null ? '–' : `${smart.powerOnHours.toLocaleString()} hours, about ${(smart.powerOnHours / 8766).toFixed(1)} years`}</dd>
           </dl>

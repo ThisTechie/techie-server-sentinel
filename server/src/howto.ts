@@ -12,6 +12,7 @@ const SAFE = {
   service: /^[A-Za-z0-9][A-Za-z0-9_.-]*$/,
   dir: /^\/[A-Za-z0-9._/-]+$/,
   device: /^[0-9a-f]{40}$/,
+  tag: /^[\w][\w.-]{0,127}$/,
 }
 
 const UNSAFE: HowTo = { commands: [], notes: ['The name contains unusual characters, so Sentinel will not build a command from it.'] }
@@ -55,6 +56,10 @@ function containers(ups: PendingUpdate[]): HowTo {
     }
     const { dir, service, dependents } = u.compose
     if (!SAFE.dir.test(dir) || ![service, ...dependents].every((s) => SAFE.service.test(s))) return UNSAFE
+    if (u.newTag) {
+      if (!SAFE.tag.test(u.from) || !SAFE.tag.test(u.to)) return UNSAFE
+      notes.push(`First change ${service}'s image tag from \`${u.from}\` to \`${u.to}\` in the Compose file in \`${dir}\`, or the command changes nothing. Read its release notes too, above all when the first number changes.`)
+    }
     if (!byDir.has(dir)) {
       byDir.set(dir, new Set())
       pullOnly.set(dir, new Set())

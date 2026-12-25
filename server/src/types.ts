@@ -2,7 +2,7 @@
 
 export type Status = 'up' | 'degraded' | 'down' | 'unknown'
 export type Severity = 'Info' | 'Warning' | 'Critical'
-export type ServiceKind = 'systemd' | 'container' | 'tailscale' | 'mount' | 'bot'
+export type ServiceKind = 'systemd' | 'container' | 'tailscale' | 'mount' | 'bot' | 'public'
 
 export interface WatchedService {
   id: string
@@ -30,6 +30,7 @@ export interface Alert {
   ruleName: string
   severity: Severity
   subject: string
+  subjectKey: string
   value: string
   startedAt: number
   resolvedAt: number | null
@@ -39,6 +40,8 @@ export interface Alert {
 export interface Snooze {
   rule: string
   ruleName: string
+  /** The one subject it covers, or null for the whole rule. */
+  subject: { key: string; name: string } | null
   until: number
 }
 
@@ -72,6 +75,8 @@ export interface PendingUpdate {
   deviceId?: string
   /** Containers started by Docker Compose. `dependents` share this container's network and must be recreated with it. */
   compose?: { dir: string; service: string; dependents: string[] }
+  /** Containers: `to` is another tag, so the Compose file has to be edited. */
+  newTag?: boolean
   /** Tailscale and Netdata: how the package was installed. */
   installedBy?: 'apt' | 'netdata-updater' | 'tailscale-update' | 'unknown'
   howTo?: HowTo
@@ -110,7 +115,9 @@ export interface Smart {
   health: string
   wearPct: number | null
   sparePct: number | null
-  mediaErrors: number | null
+  /** Counted since Sentinel began watching the drive. */
+  mediaErrors: number
+  lastMediaErrorAt: number | null
   powerOnHours: number | null
   unsafeShutdowns: number | null
 }
@@ -154,6 +161,8 @@ export interface Snapshot {
   groups: ServiceGroup[]
   alerts: Alert[]
   snoozes: Snooze[]
+  /** Set while Alert messages are held back for planned work. */
+  maintenance: { startedAt: number; until: number } | null
   volumes: Volume[]
   updates: PendingUpdate[]
   updateSources: UpdateSourceState[]
@@ -274,6 +283,7 @@ export interface Settings {
     serviceSeconds: number
     synologySeconds: number
     synologyTimeoutSeconds: number
+    publicSeconds: number
     aptHours: number
     otherUpdatesHours: number
     funnelMinutes: number
@@ -287,6 +297,8 @@ export type ReportSection = 'uptime' | 'alerts' | 'peaks' | 'storage' | 'updates
 
 export interface SettingsPayload {
   settings: Settings
+  /** Sent back when saving, so that a change made elsewhere in the meantime is not overwritten. */
+  revision: string
   rules: RuleInfo[]
   discordChannels: { id: string; name: string }[]
   discordGuilds: { id: string; name: string; channels: { id: string; name: string; canPost: boolean }[] }[]

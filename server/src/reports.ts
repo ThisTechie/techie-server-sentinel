@@ -2,7 +2,7 @@ import { alertsBetween } from './alerts.ts'
 import { RULES } from './config.ts'
 import { getSettings, kvGet, kvSet, uptimePct } from './db.ts'
 import { peaks } from './history.ts'
-import { SERVICES } from './services.ts'
+import { shownServices } from './services.ts'
 import { volumesView } from './storage.ts'
 import { rebootRequiredSince, updatesView } from './updates.ts'
 import { fmtDuration } from './util.ts'
@@ -26,13 +26,16 @@ export function buildReport(kind: ReportKind, now = Date.now()): Report {
   const sections: Report['sections'] = []
 
   if (s.uptime) {
-    const rows = SERVICES.map((d) => ({ name: d.name, pct: uptimePct(d.id, days, now) }))
+    const rows = shownServices().map((d) => ({ name: d.name, pct: uptimePct(d.id, days, now) }))
+    const known = rows.filter((r) => r.pct !== null).length
     const imperfect = rows.filter((r) => r.pct !== null && r.pct < 99.995).sort((a, b) => a.pct! - b.pct!)
     sections.push({
       name: 'Service uptime',
-      lines: imperfect.length
-        ? [`${rows.length - imperfect.length} of ${rows.length} services at 100%.`, ...imperfect.map((r) => `${r.name}: ${r.pct!.toFixed(2)}%`)]
-        : [`All ${rows.length} services at 100%.`],
+      lines: [
+        !known ? 'No services were checked.' : imperfect.length || known < rows.length ? `${known - imperfect.length} of ${rows.length} services at 100%.` : `All ${rows.length} services at 100%.`,
+        ...imperfect.map((r) => `${r.name}: ${r.pct!.toFixed(2)}%`),
+        ...(known && known < rows.length ? [`Not checked: ${rows.filter((r) => r.pct === null).map((r) => r.name).join(', ')}`] : []),
+      ],
     })
   }
 
@@ -98,13 +101,13 @@ export function buildReport(kind: ReportKind, now = Date.now()): Report {
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
-/** Which Reports are due now. Each is sent at most once per local date. */
+/** Which Reports are due now. Each is sent at most once per local date, and kept due for 6 hours in case Discord is unreachable. */
 export function dueReports(now = new Date()): ReportKind[] {
   const r = getSettings().reports
   const [hh, mm] = r.dailyTime.split(':').map(Number)
   const at = new Date(now)
   at.setHours(hh, mm, 0, 0)
-  if (now < at || now.getTime() - at.getTime() > 3_600_000) return []
+  if (now < at || now.getTime() - at.getTime() > 6 * 3_600_000) return []
   const today = now.toLocaleDateString('en-CA')
   const due: ReportKind[] = []
   if (r.daily && kvGet<string>('reports.lastDaily') !== today) due.push('daily')

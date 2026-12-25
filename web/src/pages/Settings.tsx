@@ -111,7 +111,7 @@ export default function Settings() {
   const save = async () => {
     setSaving(true)
     try {
-      const p = await api.saveSettings(draft)
+      const p = await api.saveSettings(draft, payload.revision)
       setPayload(p)
       setDraft(structuredClone(p.settings))
       setStatus({ kind: 'ok', text: 'Saved.' })
@@ -506,6 +506,7 @@ export default function Settings() {
                   ['Service Checks', 'serviceSeconds', 'seconds'],
                   ['Synology connection', 'synologySeconds', 'seconds'],
                   ['Synology timeout', 'synologyTimeoutSeconds', 'seconds'],
+                  ['Public addresses', 'publicSeconds', 'seconds'],
                   ['apt and security updates', 'aptHours', 'hours'],
                   ['Firmware, snap, images, Tailscale, Netdata', 'otherUpdatesHours', 'hours'],
                   ['Funnel exposure', 'funnelMinutes', 'minutes'],

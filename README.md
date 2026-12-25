@@ -33,8 +33,12 @@ After changing code, rebuild and run `systemctl --user restart techie-server-sen
 The Dashboard is published on the tailnet only by:
 
 ```sh
-tailscale serve --bg --https=8445 http://127.0.0.1:5199
+sudo tailscale serve --bg --https=8445 unix:$XDG_RUNTIME_DIR/techie-server-sentinel/dashboard.sock
 ```
+
+Tailscale lets only root publish a socket. While one is published, every later `tailscale serve` or `tailscale funnel` change on the Host needs sudo too.
+
+The Dashboard listens on that Unix socket rather than on a port, so nothing else on the Host can forge the Operator's login (ADR-0008). If the Host is signed in to Tailscale as the Operator, programs on it can still open the published address and get in. Use the Host's firewall to block any you don't trust, by account. For development, `SENTINEL_DEV=1` listens on `127.0.0.1:5199` instead, with no login.
 
 Never use `tailscale funnel` for this port. If Funnel ever publishes it, Sentinel refuses all requests and raises a Critical Alert.
 
@@ -78,7 +82,7 @@ Without the account, only Minecraft servers are counted. A few AMP games don't r
 ```sh
 (cd server && npm run dev)     # API on 127.0.0.1:5199, relaxed Host and login checks
 (cd web && npm run dev)        # Vite on 127.0.0.1:5198, proxies /api to 5199
-(cd server && npm test)
+(cd server && npm test)          # compiles to dist-test, so it is safe while the service runs
 ```
 
-Stop the service first (`systemctl --user stop techie-server-sentinel`) since dev uses the same port.
+Before `npm run dev`, stop the service (`systemctl --user stop techie-server-sentinel`) since dev uses the same port and compiles to `dist`, which the service runs from.

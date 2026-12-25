@@ -5,6 +5,7 @@ import { discordStatus } from './discord.ts'
 import { exposureState } from './exposure.ts'
 import { containersView, hostInfo, sensorsView } from './hostinfo.ts'
 import { netdataOk } from './live.ts'
+import { maintenance } from './maintenance.ts'
 import { servicesView } from './services.ts'
 import { smartView, volumesView } from './storage.ts'
 import type { ServiceGroup, Snapshot } from './types.ts'
@@ -27,6 +28,7 @@ export async function snapshot(): Promise<Snapshot> {
     groups: groupsView(),
     alerts: alertsView(),
     snoozes: snoozesView(),
+    maintenance: maintenance(),
     volumes: volumesView(),
     updates: u.updates,
     updateSources: u.sources,

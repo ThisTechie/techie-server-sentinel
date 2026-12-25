@@ -34,7 +34,7 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 ┌────────────────────────▼───────────────────────────────────┴──────┐
 │ Sentinel — one Node/TypeScript process, user `sentinel`            │
 │                                                                     │
-│  Web server (127.0.0.1 only) ── REST + live stream ── React UI      │
+│  Web server (Unix socket) ── REST + live stream ── React UI         │
 │  Scheduler ── Service Checks ── Update checks ── Funnel watcher     │
 │  Alert engine ── Discord bot (discord.js) ── Report builder         │
 │  SQLite store                                                       │
@@ -46,7 +46,7 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 ```
 
 - **Stack** (ADR-0002): Node + TypeScript, discord.js, React + Vite, uPlot for charts, and SQLite.
-- **One process.** A systemd user unit (`techie-server-sentinel.service`) runs it with `Restart=always`. It also pings a healthchecks.io dead-man's switch every minute, so the Operator still hears about it if Sentinel itself dies.
+- **One process.** A systemd user unit (`techie-server-sentinel.service`) runs it with `Restart=always`. It also pings a healthchecks.io dead-man's switch every minute, so the Operator still hears about it if Sentinel itself dies. It reports failure there instead when, for 5 minutes, Discord has been disconnected or has not accepted a waiting Alert message, or when Service Checks or alert evaluation have stopped finishing. At healthchecks.io that is the check's `/fail` address, with the reason but no names or addresses; for any other service it stops pinging.
 - **Least privilege** (ADR-0003):
   - Runs as the Operator's own user (in the `docker` group) as a systemd user unit, like ThisTechie AI. It needs no sudo at all.
   - Every read it makes works without root: apt simulation, `fwupdmgr get-updates`, `tailscale serve status`, and Netdata for SMART.
@@ -71,7 +71,7 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 
 ## 4. Watched Services and Service Checks
 
-A Service Check produces a Check Result with a Status (Up, Degraded, Down or Unknown) and a one-line detail. A Watched Service raises Down after **3 consecutive failed checks**. A check that cannot run returns Unknown and never counts as Down.
+A Service Check produces a Check Result with a Status (Up, Degraded, Down or Unknown) and a one-line detail. A Watched Service raises Down after **3 consecutive failed checks**. A check that cannot run returns Unknown and never counts as Down, but has its own Alert Rule (§8). The count of failed checks survives a restart of Sentinel, so an open Alert stays open.
 
 A Service Group shows the worst Status of its members, ranked Down, then Degraded, then Unknown, then Up. Alerts are always raised against individual services, never against a group.
 
@@ -79,6 +79,7 @@ A Service Group shows the worst Status of its members, ranked Down, then Degrade
 |---|---|---|
 | Network | Tailscale | `tailscale status`: backend Running, Host online |
 | Network | Funnel | Funnel configuration compared with the list of Approved Exposures (§7) |
+| Network | Jellyfin, Seerr and Techie Downloader, public address | A request from the internet. The Host's name is looked up in public DNS (`SENTINEL_PUBLIC_DNS`, default 1.1.1.1) and the request goes to that address, so it comes back in through Funnel like a visitor's. Degraded if the certificate expires within 7 days. Watched only while the exposure is approved (§7), and Unknown while the service itself is Down or Tailscale is not Up. |
 | Media stack | gluetun (**Critical Service**) | Container running and healthy. Its VPN exit IP, read from gluetun's control API, must differ from the home IP. The home IP is detected each check by asking a public IP-echo service from outside the VPN; if that lookup fails, the leak check is Unknown. |
 | Media stack | qbittorrent | Container running and healthy. Traffic goes through gluetun. |
 | Media stack | prowlarr, flaresolverr, sonarr, radarr, bazarr, seerr, deunhealth | Container running and healthy (if a healthcheck is defined). Degraded if it restarted 3 or more times in 1 h. |
@@ -88,6 +89,7 @@ A Service Group shows the worst Status of its members, ranked Down, then Degrade
 | Game | AMP | Container up, and its panel answers HTTP |
 | Game | playit | systemd unit active |
 | Host services | Samba | `smbd` and `nmbd` active |
+| Host services | Docker (**Critical Service**) | Unit active, and the API answers |
 | Host services | Netdata | Unit active, and the API answers |
 | Host services | smartd | Unit active |
 | ThisTechie AI | ThisTechie AI | `thistechie-ai.service` active, and `GET 127.0.0.1:8787/healthz` succeeds (ADR-0005). An open Outage means Degraded. |
@@ -111,7 +113,7 @@ A Service Group shows the worst Status of its members, ranked Down, then Degrade
 | apt | Simulated upgrade, flagging Security Updates. Also reads `/var/run/reboot-required`. | 6 h |
 | Firmware | `fwupdmgr get-updates` | 24 h |
 | snap | `snap refresh --list` | 24 h |
-| Container images | Compare the running image digest with the registry's latest | 24 h |
+| Container images | Look for a newer version tag written like the current one (5.3.0 finds 5.3.1) and built later, and compare the digest of the current tag to notice a rebuilt image | 24 h |
 | Tailscale, Netdata | Compare the installed version with the latest release | 24 h |
 
 These are observe-only. Sentinel never applies an update.
@@ -123,7 +125,7 @@ These are observe-only. Sentinel never applies an update.
 | apt | `sudo apt update`, then `sudo apt install --only-upgrade <package>`; for all at once, `sudo apt full-upgrade` |
 | Firmware | `sudo fwupdmgr refresh`, then `sudo fwupdmgr update <device id>`; applied at the next reboot |
 | snap | `sudo snap refresh <names>` (optional, since snapd refreshes on its own) |
-| Container images | `cd <compose dir> && docker compose pull <service> && docker compose up -d <service> <dependents>`, from the container's Compose labels. Containers sharing its network (qbittorrent on gluetun) are recreated with it. Containers not started by Compose (AMP) get no command. |
+| Container images | `cd <compose dir> && docker compose pull <service> && docker compose up -d <service> <dependents>`, from the container's Compose labels. Containers sharing its network (qbittorrent on gluetun) are recreated with it. Containers not started by Compose (AMP) get no command. For a newer version, a note says to change the tag in the Compose file first. |
 | Tailscale | apt if installed from the Tailscale apt repo, otherwise `sudo tailscale update`. Warns that the Dashboard drops briefly. |
 | Netdata | apt for `binpkg-deb` installs, the Netdata updater for static installs, per `.install-type` |
 | Reboot Required | `sudo reboot` |
@@ -140,7 +142,14 @@ Names, device ids and paths must match a strict pattern before they are placed i
 **Lifecycle.**
 - An Alert Rule must hold for its whole hold time before it fires. The Alert is then **Firing**, and becomes **Resolved** once the condition clears.
 - The Operator can **Acknowledge** an Alert. It stays Firing, but reminders stop.
-- The Operator can **Snooze** an Alert Rule until a chosen time. A Snoozed rule fires no new Alerts.
+- The Operator can **Snooze** what one Alert is about, such as one service, or a whole Alert Rule, until a chosen time. While Snoozed, it fires no new Alerts and sends no reminders. The buttons in Discord snooze only what the Alert is about, `/snooze` a whole rule, and the Dashboard offers both.
+
+**Maintenance.** For planned work, the Operator starts Maintenance on the Alerts page or with `/maintenance`, for 5 minutes to 24 hours.
+- Alerts are still raised, resolved and recorded, but their Discord messages are held and no reminders are sent.
+- *gluetun IP leak*, *Unapproved Public Exposure* and *Drive health* are never held.
+- When it ends, one message lists what came and went and what is still Firing. Alerts still Firing are then sent as usual.
+- The Status Board and the Media Board say that work is under way, and until when.
+- It survives a restart of Sentinel. The dead-man's switch is not affected, so it still reports if the Host is off for longer than its grace time.
 
 **Reminders.** A Critical Alert that hasn't been acknowledged is re-posted every 30 minutes. The interval is configurable: 15, 30 or 60 minutes, or off.
 
@@ -164,13 +173,14 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | Swap used | above 50% | Warning | 10 min |
 | Watched Service Down | 3 failed checks in a row | Warning (Critical for Critical Services) | — |
 | Watched Service Degraded | Degraded (except ThisTechie AI) | Info | 10 min |
+| Watched Service Unknown | cannot be checked (except ThisTechie AI, a Network Mount that is not set up, containers while Docker is Down, and public addresses while the service behind them or Tailscale has a problem) | Warning | 10 min |
 | gluetun IP leak | VPN exit IP matches home IP | Critical | immediate |
 | Volume free space | below the Volume's thresholds | Warning or Critical, per threshold | 5 min |
 | Fill Forecast | full within 3 days | Warning | — |
-| Drive health | SMART warning, or any media error | Critical | immediate |
+| Drive health | SMART warning, or a media error in the last 30 days. New errors undo an acknowledgement | Critical | immediate |
 | Backup overdue or damaged | no good Backup within the time its schedule allows (§17); damaged is Critical | Warning | — |
-| Security updates pending | for more than 24 h | Warning | — |
-| Reboot Required | for more than 3 days | Warning | — |
+| Security updates pending | a package has waited for more than 24 h, confirmed by a check in the last 30 min | Warning | — |
+| Reboot Required | for more than 3 days since the first package that needed it | Warning | — |
 | Firmware update available | any | Info | — |
 | Unapproved Public Exposure | Funnel publishes something not approved | Critical | immediate |
 | Netdata unreachable | no metrics | Critical | 2 min |
@@ -184,20 +194,22 @@ Names, device ids and paths must match a strict pattern before they are placed i
 
 | Channel | Content |
 |---|---|
-| #alerts | One message per Alert: Severity, rule, detail, and a link to the Dashboard. Each has **Acknowledge** and **Snooze** buttons (1 h, 4 h, 24 h). Resolved Alerts are posted as replies. |
-| #reports | A daily Report at 09:00 and a weekly Report on Mondays |
+| #alerts | One message per Alert: Severity, rule, detail, and a link to the Dashboard. Each has **Acknowledge** and **Snooze** buttons (1 h, 4 h, 24 h). Resolved Alerts are posted as replies. Messages wait in the database until Discord accepts them, for up to 7 days, and say so when they are late. An Alert that ended before it could be sent arrives as one message, without a mention. |
+| #reports | A daily Report at 09:00 and a weekly Report on Mondays. If Discord cannot be reached, it is tried again every minute for 6 hours |
 | #status | The **Status Board**: a single message, edited in place every minute, showing every Service Group and Watched Service |
 
 **Media Board.** Optional, and off until a channel is picked in Settings, Media requests. It is one message in any Guild Sentinel is in, normally the one shared with Requesters. It uses the Service Checks in §4 and the Funnel state in §7, and never shows Check Result details, which can hold addresses.
 
 | Section | Depends on | Down when | Degraded when |
 |---|---|---|---|
-| Watching on Jellyfin | Jellyfin, the Synology, Tailscale and Funnel | any of them is Down, or Funnel no longer publishes Jellyfin | any is Degraded |
-| Requesting on Seerr | Seerr, Tailscale and Funnel; then Radarr, Sonarr, Prowlarr, FlareSolverr, gluetun, qBittorrent and the Synology | Seerr or Tailscale is Down, or Funnel no longer publishes Seerr | anything behind Seerr is Down or Degraded, because requests still go in but new titles are delayed |
+| Watching on Jellyfin | Jellyfin, the Synology, Tailscale and Funnel | any of them is Down, Funnel no longer publishes Jellyfin, or its public address has failed 3 checks in a row | any is Degraded |
+| Requesting on Seerr | Seerr, Tailscale and Funnel; then Radarr, Sonarr, Prowlarr, FlareSolverr, gluetun, qBittorrent and the Synology | Seerr or Tailscale is Down, Funnel no longer publishes Seerr, or its public address has failed 3 checks in a row | anything behind Seerr is Down or Degraded, because requests still go in but new titles are delayed |
 
 - Overall it is Down when watching is Down, and Degraded for any other problem.
 - It is edited every minute, and about 2 s after a Status changes. The time of the last check shows readers when the Host itself is offline.
 - A failed edit is retried and never posts a second message. Picking another channel, or Off, deletes the old one.
+
+**Connection.** A failed login, or a session Discord ends for good, is retried after 10 s, then at doubling intervals up to 5 minutes.
 
 **Presence.** The bot shows Online when Up, Idle when Degraded or Unknown, and Do Not Disturb when Down, with a short status line. It follows the Media Board's overall Status by default, or the worst Status of every Watched Service, or stays Online. If the Host is offline, Discord shows the bot as offline.
 
@@ -211,13 +223,14 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | `/report [daily\|weekly]` | Posts a Report now |
 | `/alerts` | Lists Firing Alerts |
 | `/ack <alert>` | Acknowledges an Alert |
-| `/snooze <rule> <duration>` | Snoozes an Alert Rule |
+| `/snooze <rule> <duration>` | Snoozes a whole Alert Rule, found by typing part of its name |
+| `/maintenance <duration>` | Starts, changes or ends Maintenance (§8) |
 | `/updates` | Lists Pending Updates, highlighting Security Updates |
 
 ## 10. Dashboard
 
-**Access** (ADR-0004):
-- Served only through `tailscale serve` at `https://<SENTINEL_TAILNET_NAME>:8445`. The HTTP server binds to 127.0.0.1 only.
+**Access** (ADR-0004, ADR-0008):
+- Served only through `tailscale serve` at `https://<SENTINEL_TAILNET_NAME>:8445`. The HTTP server listens on a Unix socket that only the Operator's user and root can open, not on a port (ADR-0008).
 - Requests are authorised by the `Tailscale-User-Login` header, and only the configured `SENTINEL_OPERATOR_LOGIN` is allowed in. There is no password.
 
 **Pages.** These match the approved mockup in `web/`:
@@ -229,7 +242,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
    - Firing Alerts, an Updates summary, and Host info.
 2. **Metrics:** charts for every metric in §3, with a range picker (15 m, 1 h, 6 h, 24 h, 7 d) and threshold lines drawn from the Alert Rules.
 3. **Services:** every service with its Status, last-check detail, 30-day uptime and a 24-hour status strip.
-4. **Alerts:** Firing and Resolved Alerts, with Acknowledge and Snooze.
+4. **Alerts:** Firing and Resolved Alerts, with Acknowledge, Snooze and Maintenance.
 5. **Updates:** Pending Updates grouped by Update Source, with Security Updates and Reboot Required highlighted. An info button on each shows how to apply it (§6).
 6. **Settings:**
    - Alert rules, Notifications (Mention Policy, reminders, Discord channels and Operator ID), and Reports.
@@ -261,6 +274,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | Hourly uptime rollups | 1 year |
 | Alerts | 1 year |
 | Update snapshots | 90 days |
+| Alert messages waiting for Discord | 7 days |
 | Volume samples | 90 days |
 | Settings | indefinitely |
 
@@ -270,19 +284,20 @@ Names, device ids and paths must match a strict pattern before they are placed i
 |---|---|
 | Service Checks | 60 s |
 | Synology connection | 60 s, with a 5 s timeout per step |
+| Public addresses | 2 min |
 | Funnel exposure | 5 min |
 | SMART | 1 h |
 | apt | 6 h |
 | Other Update Sources | 24 h |
 | Status Board and Media Board edit | 60 s |
 
-All intervals are configurable in Settings.
+All intervals are configurable in Settings. Saving Settings is refused if they were changed elsewhere since the page was opened.
 
 ## 13. Dependencies on other work
 
 - **ThisTechie AI `/healthz`** (ADR-0005): a loopback-only JSON endpoint on that bot's existing dashboard server (`127.0.0.1:8787`), returning at least whether the bot is running and any open Outage. This is a change in `~/projects/thistechie-ai`.
 - **Techie Downloader `/healthz`**: a loopback-only JSON endpoint (`127.0.0.1:8447`) returning `status`, `problems` and `yt_dlp`. It lives in `~/projects/techie-downloader`.
-- **Host setup** (no sudo): the systemd user unit in `deploy/`, and `tailscale serve --https=8445` pointing at `127.0.0.1:5199`. See the README.
+- **Host setup** (sudo only for `tailscale serve`, ADR-0008): the systemd user unit in `deploy/`, and `tailscale serve --https=8445` pointing at Sentinel's Unix socket. See the README.
 
 ## 14. Open questions
 

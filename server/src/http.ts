@@ -1,7 +1,8 @@
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
 import http from 'node:http'
 import path from 'node:path'
-import { acknowledge, snooze, unsnooze } from './alerts.ts'
+import { acknowledge, snooze, snoozeAlert, unsnooze } from './alerts.ts'
 import { BackupInputError, backupView, PeopleOnline, pauseBackups, runBackupNow, saveBackupSettings } from './backup.ts'
 import { ENV, RULE_INFO } from './config.ts'
 import { getSettings, kvGet, saveSettings } from './db.ts'
@@ -11,6 +12,7 @@ import { history, RANGE_SECONDS } from './history.ts'
 import { onSample, ring } from './live.ts'
 import { buildReport, type ReportKind } from './reports.ts'
 import { snapshot } from './snapshot.ts'
+import { endMaintenance, MAX_MINUTES, startMaintenance } from './maintenance.ts'
 import { DecisionError, decide, mediaConfigured, mediaView, NeedsConfirmation, PROFILES, requestersView } from './media.ts'
 import type { HistoryRange, MediaQuality, Settings, SettingsPayload } from './types.ts'
 import { checkDueSources } from './updates.ts'
@@ -66,13 +68,14 @@ async function readJson<T>(req: http.IncomingMessage): Promise<T> {
   }
 }
 
-// ---------- access (ADR-0004) ----------
+// ---------- access (ADR-0004, ADR-0008) ----------
 
 const ALLOWED_HOSTS = new Set([`${ENV.tailnetName}:${ENV.dashboardPort}`, ENV.tailnetName])
 if (ENV.dev) for (const h of ['127.0.0.1', 'localhost']) for (const p of ['', `:${ENV.port}`, ':5198']) ALLOWED_HOSTS.add(h + p)
 
 function authorise(req: http.IncomingMessage): void {
-  const host = req.headers.host ?? ''
+  // Over a socket, `tailscale serve` sends the address that was asked for only as the forwarded one.
+  const host = String((ENV.socket ? req.headers['x-forwarded-host'] : req.headers.host) ?? '')
   if (!ALLOWED_HOSTS.has(host)) throw new HttpError(421, 'Wrong host')
   if (!ENV.dev && req.headers['tailscale-user-login'] !== ENV.operatorLogin) throw new HttpError(403, 'Only the Operator can use the Dashboard')
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -85,10 +88,13 @@ function authorise(req: http.IncomingMessage): void {
 
 // ---------- settings ----------
 
+const revision = () => createHash('sha256').update(JSON.stringify(getSettings())).digest('hex').slice(0, 16)
+
 function settingsPayload(): SettingsPayload {
   const s = getSettings()
   return {
     settings: s,
+    revision: revision(),
     rules: RULE_INFO,
     discordGuilds: discordGuilds(),
     discordChannels: discordChannels(s.discord.guildId),
@@ -120,6 +126,8 @@ function validateSettings(s: Settings): void {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(s.reports?.dailyTime ?? '')) bad('report time')
   for (const v of Object.values(s.discord ?? {})) if (typeof v !== 'string' || (v && !/^\d{5,25}$/.test(v))) bad('Discord ID')
   if (s.presence !== undefined && !['media', 'all', 'off'].includes(s.presence)) bad('bot presence')
+  for (const g of s.groups ?? []) if (typeof g?.id !== 'string' || typeof g.name !== 'string') bad('group')
+  for (const [id, v] of Object.entries(s.services ?? {})) if (typeof v?.group !== 'string' || typeof v.critical !== 'boolean' || !['all', 'down', 'none'].includes(v.alerts)) bad(`service ${id}`)
   const m = s.media
   if (m) {
     if (typeof m.approvals !== 'boolean' || typeof m.messages !== 'boolean') bad('media switches')
@@ -132,8 +140,10 @@ function validateSettings(s: Settings): void {
     if (!isNum(iv.serviceSeconds, 15, 3600)) bad('service check interval')
     if (!isNum(iv.synologySeconds, 15, 3600)) bad('Synology interval')
     if (!isNum(iv.synologyTimeoutSeconds, 1, 30)) bad('Synology timeout')
+    if (!isNum(iv.publicSeconds, 30, 3600)) bad('public address interval')
     if (!isNum(iv.aptHours, 1, 168) || !isNum(iv.otherUpdatesHours, 1, 168)) bad('update interval')
     if (!isNum(iv.funnelMinutes, 1, 60)) bad('Funnel interval')
+    if (!isNum(iv.smartHours, 1, 168)) bad('drive health interval')
   }
   for (const v of Object.values(s.volumes ?? {})) {
     if (![v.warnPct, v.critPct].every((x) => isNum(x, 0, 100)) || ![v.warnGb, v.critGb].every((x) => isNum(x, 0)) || !isNum(v.forecastDays, 1, 365)) bad('volume thresholds')
@@ -169,6 +179,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   if (route === 'GET /api/settings') return send(res, 200, settingsPayload())
   if (route === 'PUT /api/settings') {
     const body = await readJson<Settings>(req)
+    if (req.headers['if-match'] !== revision()) throw new HttpError(409, 'Settings were changed in another tab or window. Reload this page, then make your change again.')
     validateSettings(body)
     saveSettings(body)
     log.info('Settings saved from the Dashboard')
@@ -180,17 +191,29 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     return send(res, 200, { ok: true })
   }
   if (route === 'POST /api/snoozes') {
-    const b = await readJson<{ rule: string; hours: number }>(req)
+    const b = await readJson<{ rule?: string; alert?: number; hours: number }>(req)
     if (!isNum(b.hours, 0.25, 24 * 30)) throw new HttpError(400, 'Invalid duration')
+    const until = Date.now() + b.hours * 3_600_000
+    if (b.alert !== undefined) {
+      if (!Number.isInteger(b.alert) || !snoozeAlert(b.alert, until)) throw new HttpError(404, 'No such Alert')
+      return send(res, 200, { ok: true })
+    }
     try {
-      snooze(b.rule, Date.now() + b.hours * 3_600_000)
+      snooze(String(b.rule), until)
     } catch (e) {
       throw new HttpError(400, errMsg(e))
     }
     return send(res, 200, { ok: true })
   }
   if (req.method === 'DELETE' && (m = url.pathname.match(/^\/api\/snoozes\/([\w-]+)$/))) {
-    unsnooze(m[1])
+    unsnooze(m[1], url.searchParams.get('subject') ?? '')
+    return send(res, 200, { ok: true })
+  }
+  if (route === 'POST /api/maintenance') {
+    const { minutes } = await readJson<{ minutes: number }>(req)
+    if (minutes !== 0 && !isNum(minutes, 5, MAX_MINUTES)) throw new HttpError(400, 'Maintenance can last from 5 minutes to 24 hours')
+    if (minutes) startMaintenance(minutes)
+    else endMaintenance()
     return send(res, 200, { ok: true })
   }
   if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/reports\/(daily|weekly)$/))) {
@@ -277,6 +300,15 @@ export function startHttp(): http.Server {
       else res.end()
     }
   })
+  if (ENV.socket) {
+    // Left behind if the last run was killed.
+    if (fs.lstatSync(ENV.socket, { throwIfNoEntry: false })?.isSocket()) fs.unlinkSync(ENV.socket)
+    server.listen(ENV.socket, () => {
+      fs.chmodSync(ENV.socket, 0o600)
+      log.info(`Dashboard API on ${ENV.socket}`)
+    })
+    return server
+  }
   server.listen(ENV.port, '127.0.0.1', () => log.info(`Dashboard API on http://127.0.0.1:${ENV.port}${ENV.dev ? ' (dev: no login required)' : ''}`))
   return server
 }

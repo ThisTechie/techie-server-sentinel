@@ -1,7 +1,5 @@
 [Unit]
 Description=Techie Server Sentinel - server monitor, Dashboard and Discord bot
-After=network-online.target
-Wants=network-online.target
 
 [Service]
 Type=simple
@@ -9,6 +7,10 @@ WorkingDirectory=%h/projects/techie-server-sentinel/server
 EnvironmentFile=-%h/projects/techie-server-sentinel/.env
 ExecStart=/usr/bin/node --disable-warning=ExperimentalWarning dist/main.js
 Environment=PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+# Only this user and root can reach the Dashboard's socket (ADR-0008).
+RuntimeDirectory=techie-server-sentinel
+RuntimeDirectoryMode=0700
+Environment=SENTINEL_SOCKET=%t/techie-server-sentinel/dashboard.sock
 Restart=always
 RestartSec=10
 StandardOutput=journal
