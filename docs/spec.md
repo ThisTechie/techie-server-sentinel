@@ -71,7 +71,7 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 
 ## 4. Watched Services and Service Checks
 
-A Service Check produces a Check Result with a Status (Up, Degraded, Down or Unknown) and a one-line detail. A Watched Service raises Down after **3 consecutive failed checks**. A check that cannot run returns Unknown and never counts as Down, but has its own Alert Rule (§8). The count of failed checks survives a restart of Sentinel, so an open Alert stays open.
+A Service Check produces a Check Result with a Status (Up, Degraded, Down or Unknown) and a one-line detail. A Watched Service raises Down after **3 consecutive failed checks**, or after a time set for that service in Settings ("Alert after", 10 minutes for Techie Downloader library and unset for the rest). Time spent Unknown doesn't count towards it. A check that cannot run returns Unknown and never counts as Down, but has its own Alert Rule (§8). The count of failed checks survives a restart of Sentinel, so an open Alert stays open.
 
 A Service Group shows the worst Status of its members, ranked Down, then Degraded, then Unknown, then Up. Alerts are always raised against individual services, never against a group.
 
@@ -86,8 +86,10 @@ A Service Group shows the worst Status of its members, ranked Down, then Degrade
 | Media servers | Plex | systemd unit active, and an HTTP request to :32400 succeeds |
 | Media servers | Jellyfin | systemd unit active, and an HTTP request to :8096 succeeds |
 | Media servers | Techie Downloader | Container running and healthy, and `GET 127.0.0.1:8447/healthz` succeeds. Degraded if it reports a problem: the Premium sign-in needs renewing, a yt-dlp update failed, or storage is full. |
-| Game | AMP | Container up, and its panel answers HTTP |
+| Media servers | Techie Downloader library | Container running and healthy. Not checked while the Synology is Down, because it cannot work without it. |
+| Game | AMP | Container up, and its panel answers HTTP. `ampinstmgr`, which starts and stops AMP with the Host, is judged with it: Down says so if that unit failed, and AMP running without it is Degraded. |
 | Game | playit | systemd unit active |
+| Host services | AMP isolation | `amp-isolation.service` active: the Operator's own firewall that keeps AMP away from programs on the Host. Watched only if that unit is installed. The rules themselves can only be read by root, so removing them by hand goes unnoticed. |
 | Host services | Samba | `smbd` and `nmbd` active |
 | Host services | Docker (**Critical Service**) | Unit active, and the API answers |
 | Host services | Netdata | Unit active, and the API answers |
@@ -171,9 +173,9 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | CPU usage | above 90% | Warning | 15 min |
 | Memory available | below 10% | Warning | 5 min |
 | Swap used | above 50% | Warning | 10 min |
-| Watched Service Down | 3 failed checks in a row | Warning (Critical for Critical Services) | — |
+| Watched Service Down | 3 failed checks in a row, or the service's own "Alert after" time | Warning (Critical for Critical Services) | — |
 | Watched Service Degraded | Degraded (except ThisTechie AI) | Info | 10 min |
-| Watched Service Unknown | cannot be checked (except ThisTechie AI, a Network Mount that is not set up, containers while Docker is Down, and public addresses while the service behind them or Tailscale has a problem) | Warning | 10 min |
+| Watched Service Unknown | cannot be checked (except ThisTechie AI, a Network Mount that is not set up, containers while Docker is Down, Techie Downloader library while the Synology is Down, and public addresses while the service behind them or Tailscale has a problem) | Warning | 10 min |
 | gluetun IP leak | VPN exit IP matches home IP | Critical | immediate |
 | Volume free space | below the Volume's thresholds | Warning or Critical, per threshold | 5 min |
 | Fill Forecast | full within 3 days | Warning | — |

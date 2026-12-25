@@ -97,16 +97,22 @@ export function lastCheck(service: string): { ts: number; status: Status; detail
 
 /**
  * Where a service stood when Sentinel last ran: its last result, when that Status began, and how many
- * checks in a row were Down. As while running, Unknown neither adds to that count nor ends it.
+ * checks in a row were Down, over how long. As while running, Unknown neither adds to those nor ends them.
  */
-export function restoreCheck(service: string): { ts: number; status: Status; detail: string; since: number; downStreak: number } | null {
+export function restoreCheck(service: string): { ts: number; status: Status; detail: string; since: number; downStreak: number; downMs: number } | null {
   const last = lastCheck(service)
   if (!last) return null
   const at = (where: string, ...args: string[]) =>
     (db.prepare(`SELECT ts FROM check_results WHERE service = ? AND ${where} ORDER BY ts DESC LIMIT 1`).get(service, ...args) as { ts: number } | undefined)?.ts ?? 0
   const since = db.prepare('SELECT MIN(ts) t FROM check_results WHERE service = ? AND ts > ?').get(service, at('status <> ?', last.status)) as { t: number }
-  const down = db.prepare("SELECT COUNT(*) n FROM check_results WHERE service = ? AND ts > ? AND status = 'down'").get(service, at("status IN ('up', 'degraded')")) as { n: number }
-  return { ...last, since: since.t, downStreak: down.n }
+  const down = db
+    .prepare(
+      `SELECT COUNT(*) n, SUM(CASE WHEN before = 'down' THEN ts - beforeTs END) ms FROM
+       (SELECT ts, status, LAG(status) OVER (ORDER BY ts) before, LAG(ts) OVER (ORDER BY ts) beforeTs FROM check_results WHERE service = ? AND ts > ?)
+       WHERE status = 'down'`,
+    )
+    .get(service, at("status IN ('up', 'degraded')")) as { n: number; ms: number | null }
+  return { ...last, since: since.t, downStreak: down.n, downMs: down.ms ?? 0 }
 }
 
 const RANK: Record<Status, number> = { up: 0, unknown: 1, degraded: 2, down: 3 }

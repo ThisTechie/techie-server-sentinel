@@ -6,7 +6,7 @@ import { test } from 'node:test'
 process.env.SENTINEL_DB = path.join(os.tmpdir(), `sentinel-test-${process.pid}.sqlite3`)
 const { parseAptSimulation, newerVersion } = await import('./updates.ts')
 const { parseServeStatus } = await import('./exposure.ts')
-const { downloaderOutcome } = await import('./services.ts')
+const { ampOutcome, downloaderOutcome } = await import('./services.ts')
 const { fillForecast } = await import('./storage.ts')
 const { history } = await import('./history.ts')
 const { db } = await import('./db.ts')
@@ -106,4 +106,14 @@ test('update commands are built only from safe names', async () => {
 
   assert.deepEqual(howToFor({ source: 'tailscale', name: 'tailscale', from: '1', to: '2', installedBy: 'apt' }).commands.at(-1), 'sudo apt install --only-upgrade tailscale')
   assert.equal(howToAll('apt', [{ source: 'apt', name: 'a', from: '1', to: '2' }]), null)
+})
+
+test('AMP is judged together with the unit that starts and stops it', () => {
+  const up = { status: 'up', detail: 'Container up' } as const
+  const down = { status: 'down', detail: 'Container exited' } as const
+  assert.equal(ampOutcome(up, 'active'), up)
+  assert.equal(ampOutcome(up, null), up)
+  assert.equal(ampOutcome(up, 'failed').status, 'degraded')
+  assert.equal(ampOutcome(down, 'active'), down)
+  assert.match(ampOutcome(down, 'failed').detail, /^ampinstmgr failed/)
 })

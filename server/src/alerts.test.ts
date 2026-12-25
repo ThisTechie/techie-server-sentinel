@@ -20,7 +20,7 @@ onAlertEvent((e) => {
 })
 let clock = 0
 const take = () => events.splice(0)
-const set = (id: string, status: Status, downStreak = status === 'down' ? 3 : 0) => state.set(id, { status, detail: `is ${status}`, lastCheck: clock, downStreak, since: clock })
+const set = (id: string, status: Status, downStreak = status === 'down' ? 3 : 0, downMs = 0) => state.set(id, { status, detail: `is ${status}`, lastCheck: clock, downStreak, downMs, since: clock })
 const at = (ms: number) => evaluate((clock += ms))
 
 beforeEach(() => {
@@ -46,6 +46,39 @@ test('a service must fail three checks before its Alert fires, and it resolves w
   at(5000)
   assert.deepEqual(take(), ['resolved service_down sonarr'])
   assert.equal(openAlerts().length, 0)
+})
+
+test('a service with a time of its own alerts after that time, not after three checks', () => {
+  set('downloader-library', 'down', 9, 9 * MIN)
+  at(5000)
+  assert.deepEqual(take(), [])
+  set('downloader-library', 'down', 11, 10 * MIN)
+  at(5000)
+  assert.deepEqual(take(), ['fired service_down downloader-library'])
+  // Not checked while the Synology is Down: the open Alert stays, and nothing new is raised.
+  set('synology', 'down', 1)
+  set('downloader-library', 'unknown', 11, 10 * MIN)
+  at(5000)
+  at(11 * MIN)
+  assert.deepEqual(take(), [])
+
+  const s = structuredClone(DEFAULT_SETTINGS)
+  s.services['downloader-library'].alertAfterMinutes = null
+  saveSettings(s)
+  set('downloader-library', 'up')
+  at(5000)
+  set('downloader-library', 'down', 3, 2 * MIN)
+  at(5000)
+  assert.deepEqual(take(), ['resolved service_down downloader-library', 'fired service_down downloader-library'])
+})
+
+test('how long a service was Down survives a restart, without the time it was Unknown', () => {
+  const t = clock - 60 * MIN
+  const rows: Status[] = ['down', 'up', 'down', 'down', 'unknown', 'down', 'down']
+  rows.forEach((s, i) => recordCheck('downloader-library', t + i * MIN, s, 'x'))
+  const r = restoreCheck('downloader-library')!
+  assert.equal(r.downStreak, 4)
+  assert.equal(r.downMs, 2 * MIN)
 })
 
 test('a condition must last its whole hold time, and starts again after a break', () => {

@@ -95,7 +95,8 @@ function evaluators(): Record<string, Evaluator> {
       shownServices().flatMap((d) => {
         const st = serviceState.get(d.id)
         const cfg = settings.services[d.id]
-        if (!st || cfg?.alerts === 'none' || st.downStreak < (r.threshold ?? 3)) return []
+        if (!st || cfg?.alerts === 'none' || !st.downStreak) return []
+        if (cfg?.alertAfterMinutes ? st.downMs < cfg.alertAfterMinutes * 60_000 : st.downStreak < (r.threshold ?? 3)) return []
         return [{ subjectKey: d.id, subject: d.name, value: st.detail, severity: cfg?.critical ? 'Critical' : undefined }]
       }),
     service_degraded: () =>

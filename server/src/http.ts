@@ -128,6 +128,7 @@ function validateSettings(s: Settings): void {
   if (s.presence !== undefined && !['media', 'all', 'off'].includes(s.presence)) bad('bot presence')
   for (const g of s.groups ?? []) if (typeof g?.id !== 'string' || typeof g.name !== 'string') bad('group')
   for (const [id, v] of Object.entries(s.services ?? {})) if (typeof v?.group !== 'string' || typeof v.critical !== 'boolean' || !['all', 'down', 'none'].includes(v.alerts)) bad(`service ${id}`)
+    else if (v.alertAfterMinutes != null && !isNum(v.alertAfterMinutes, 1, 1440)) bad('Alert after must be from 1 minute to 24 hours, or empty')
   const m = s.media
   if (m) {
     if (typeof m.approvals !== 'boolean' || typeof m.messages !== 'boolean') bad('media switches')

@@ -238,6 +238,8 @@ export interface ServiceSetting {
   group: string
   critical: boolean
   alerts: 'all' | 'down' | 'none'
+  /** How long it must have been Down before its Alert. Without it, the rule's number of failed checks. */
+  alertAfterMinutes?: number | null
 }
 
 export interface VolumeSetting {

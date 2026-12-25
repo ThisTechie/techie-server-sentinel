@@ -27,6 +27,8 @@ interface ServiceDef {
   shown?: () => boolean
   /** For a public address: the service behind it. */
   behind?: string
+  /** Another service it cannot work without, so there is no point in checking it while that one is Down. */
+  needs?: string
   /** False when the Operator has not set it up, so not knowing its Status is no problem. */
   configured?: boolean
   check: () => Promise<CheckOutcome>
@@ -38,6 +40,8 @@ export interface ServiceState {
   lastCheck: number
   /** Consecutive Down results, for the Watched Service Down rule. */
   downStreak: number
+  /** How long those results span, leaving out time spent Unknown. */
+  downMs: number
   /** When the current Status began. */
   since: number
 }
@@ -185,6 +189,25 @@ async function synologyCheck(): Promise<CheckOutcome> {
   return { status: ms > 2000 ? 'degraded' : 'up', detail: `NAS reachable, NFS port open, mounted, statfs in ${ms} ms` }
 }
 
+// ---------- AMP ----------
+
+/**
+ * ampinstmgr starts AMP's instances with the Host and stops them with it. It is a unit that runs once,
+ * so it says nothing about AMP afterwards, and is judged together with the container. Null when not installed.
+ */
+export function ampOutcome(amp: CheckOutcome, unit: string | null): CheckOutcome {
+  if (amp.status === 'down' && unit === 'failed') return { status: 'down', detail: 'ampinstmgr failed, so AMP was not started' }
+  if (amp.status === 'up' && unit !== null && unit !== 'active') return { status: 'degraded', detail: 'Running, but ampinstmgr is not active, so AMP may not shut down cleanly with the server' }
+  return amp
+}
+
+/** A unit's ActiveState, or null when it is not installed or could not be read. */
+async function unitState(unit: string): Promise<string | null> {
+  const r = await run('systemctl', ['show', '-p', 'LoadState', '-p', 'ActiveState', unit], 5000)
+  const p = Object.fromEntries(r.stdout.trim().split('\n').map((l) => l.split('=')))
+  return p.LoadState === 'loaded' ? (p.ActiveState ?? null) : null
+}
+
 // ---------- the Watched Services ----------
 
 const container = (id: string, name = id, extra?: Parameters<typeof containerCheck>[1]): ServiceDef => ({
@@ -308,17 +331,36 @@ export const SERVICES: ServiceDef[] = [
       }),
   },
   {
+    id: 'downloader-library',
+    name: 'Techie Downloader library',
+    kind: 'container',
+    needs: 'synology',
+    check: () => containerCheck('techie-downloader-library'),
+  },
+  {
     id: 'amp',
     name: 'AMP',
     kind: 'container',
     async check() {
-      const c = await containerCheck('AMP_AIVServer01')
-      if (c.status !== 'up') return c
-      const h = await httpTiming('http://127.0.0.1:8080/')
-      return h.ok ? { status: 'up', detail: `Container up, panel answered in ${h.ms} ms` } : { status: 'degraded', detail: `Container up, but the panel failed (${h.detail})` }
+      const [amp, unit] = await Promise.all([
+        containerCheck('AMP_AIVServer01', async () => {
+          const h = await httpTiming('http://127.0.0.1:8080/')
+          return h.ok ? { status: 'up', detail: `Container up, panel answered in ${h.ms} ms` } : { status: 'degraded', detail: `Container up, but the panel failed (${h.detail})` }
+        }),
+        unitState('ampinstmgr'),
+      ])
+      return ampOutcome(amp, unit)
     },
   },
   { id: 'playit', name: 'playit', kind: 'systemd', check: () => systemdCheck(['playit']) },
+  {
+    id: 'amp-isolation',
+    name: 'AMP isolation',
+    kind: 'systemd',
+    // An optional firewall of the Operator's own, which keeps AMP away from programs on the Host.
+    shown: () => fs.existsSync('/etc/systemd/system/amp-isolation.service'),
+    check: () => systemdCheck(['amp-isolation']),
+  },
   { id: 'samba', name: 'Samba', kind: 'systemd', check: () => systemdCheck(['smbd', 'nmbd']) },
   {
     id: 'netdata',
@@ -373,7 +415,7 @@ export function onServiceChange(f: (id: string, prev: ServiceState | undefined, 
 
 for (const s of SERVICES) {
   const last = restoreCheck(s.id)
-  if (last) state.set(s.id, { status: last.status, detail: last.detail, lastCheck: last.ts, downStreak: last.downStreak, since: last.since })
+  if (last) state.set(s.id, { status: last.status, detail: last.detail, lastCheck: last.ts, downStreak: last.downStreak, downMs: last.downMs, since: last.since })
 }
 
 /** The services being watched, leaving out public addresses that are not approved. */
@@ -383,6 +425,7 @@ export const shownServices = () => SERVICES.filter((d) => d.shown?.() !== false)
 export function blockedBy(d: ServiceDef): string | null {
   // Without Docker no container can be checked.
   if (d.kind === 'container' && state.get('docker')?.status === 'down') return 'Docker'
+  if (d.needs && state.get(d.needs)?.status === 'down') return SERVICES.find((s) => s.id === d.needs)!.name
   if (!d.behind) return null
   if (state.get(d.behind)?.status === 'down') return SERVICES.find((s) => s.id === d.behind)!.name
   return ['down', 'degraded'].includes(state.get('tailscale')?.status ?? '') ? 'Tailscale' : null
@@ -392,8 +435,8 @@ async function runOne(def: ServiceDef): Promise<void> {
   let out: CheckOutcome
   try {
     out = await Promise.race([
-      // Unknown leaves the count of failed checks alone, so the public address is judged afresh afterwards.
-      def.behind && blockedBy(def) ? { status: 'unknown' as const, detail: `Not checked, because ${blockedBy(def)} has a problem` } : def.check(),
+      // Unknown leaves the count of failed checks alone, so the service is judged afresh afterwards.
+      (def.behind || def.needs) && blockedBy(def) ? { status: 'unknown' as const, detail: `Not checked, because ${blockedBy(def)} has a problem` } : def.check(),
       new Promise<CheckOutcome>((r) => setTimeout(() => r({ status: 'unknown', detail: 'Service Check timed out' }), 20_000)),
     ])
   } catch (e) {
@@ -405,6 +448,7 @@ async function runOne(def: ServiceDef): Promise<void> {
     status: out.status,
     detail: out.detail,
     lastCheck: now,
+    downMs: out.status === 'up' || out.status === 'degraded' ? 0 : (prev?.downMs ?? 0) + (out.status === 'down' && prev?.status === 'down' ? now - prev.lastCheck : 0),
     downStreak: out.status === 'down' ? (prev?.downStreak ?? 0) + 1 : out.status === 'unknown' ? (prev?.downStreak ?? 0) : 0,
     since: prev && prev.status === out.status ? prev.since : now,
   }
