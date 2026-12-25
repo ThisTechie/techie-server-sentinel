@@ -229,7 +229,7 @@ export function downloaderOutcome(h: { status: string; problems: string[]; yt_dl
 /** An app as visitors reach it, through Funnel. Watched only while its exposure is approved. */
 const published = (behind: string, name: string, key: string, path: string): ServiceDef => ({
   id: `${behind}-public`,
-  name: `${name}, public address`,
+  name: `${name} (public)`,
   kind: 'public',
   pace: 'public',
   behind,

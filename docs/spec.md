@@ -81,7 +81,7 @@ A Service Group shows the worst Status of its members, ranked Down, then Degrade
 |---|---|---|
 | Network | Tailscale | `tailscale status`: backend Running, Host online |
 | Network | Funnel | Funnel configuration compared with the list of Approved Exposures (§7) |
-| Network | Jellyfin, Seerr and Techie Downloader, public address | A request from the internet. The Host's name is looked up in public DNS (`SENTINEL_PUBLIC_DNS`, default 1.1.1.1) and the request goes to that address, so it comes back in through Funnel like a visitor's. Degraded if the certificate expires within 7 days. Watched only while the exposure is approved (§7), and Unknown while the service itself is Down or Tailscale is not Up. |
+| Network | Jellyfin (public), Seerr (public) and Techie Downloader (public) | A request from the internet. The Host's name is looked up in public DNS (`SENTINEL_PUBLIC_DNS`, default 1.1.1.1) and the request goes to that address, so it comes back in through Funnel like a visitor's. Degraded if the certificate expires within 7 days. Watched only while the exposure is approved (§7), and Unknown while the service itself is Down or Tailscale is not Up. |
 | Media stack | gluetun (**Critical Service**) | Container running and healthy. Its VPN exit IP, read from gluetun's control API, must differ from the home IP. The home IP is detected each check by asking a public IP-echo service from outside the VPN; if that lookup fails, the leak check is Unknown. |
 | Media stack | qbittorrent | Container running and healthy. Traffic goes through gluetun. |
 | Media stack | prowlarr, flaresolverr, sonarr, radarr, bazarr, seerr, deunhealth | Container running and healthy (if a healthcheck is defined). Degraded if it restarted 3 or more times in 1 h. |
