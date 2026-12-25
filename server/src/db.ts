@@ -156,6 +156,10 @@ export function volumeSamples(mount: string, sinceMs: number): { ts: number; fre
     .all(mount, sinceMs) as { ts: number; free: number }[]
 }
 
+export function lastVolumeSample(mount: string): { free: number; total: number; at: number } | null {
+  return (db.prepare('SELECT free_bytes free, total_bytes total, ts at FROM volume_samples WHERE mount = ? ORDER BY ts DESC LIMIT 1').get(mount) as { free: number; total: number; at: number } | undefined) ?? null
+}
+
 // ---------- retention (see docs/spec.md §11) ----------
 
 export function prune(now = Date.now()): void {

@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { Chart, Legend, PALETTE, Spark, tempClass } from '../components'
 import { InUse } from '../InUse'
 import { Mimic } from '../Mimic'
-import { duration, fmt, lastOf, useLive, useSnapshot, type Volume } from '../api'
+import { ago, duration, fmt, fmtSize, lastOf, useLive, useSnapshot, type Volume } from '../api'
 
 export function Loading() {
   const { error } = useSnapshot()
@@ -12,23 +12,26 @@ export function Loading() {
 export function VolumeBar({ v }: { v: Volume }) {
   const usedPct = (v.usedGb / v.sizeGb) * 100
   const freePct = 100 - usedPct
-  const cls = freePct < v.critPct ? 'crit' : freePct < v.warnPct ? 'warn' : ''
-  const free = v.freeGb
+  // Whichever of the two limits trips first.
+  const crit = Math.min(100, Math.max(v.critPct, (100 * v.critGb) / v.sizeGb))
+  const warn = Math.min(100, Math.max(v.warnPct, (100 * v.warnGb) / v.sizeGb))
+  const cls = freePct < crit ? 'crit' : freePct < warn ? 'warn' : ''
   return (
     <div className="bullet">
       <div className="head">
-        <strong>{v.mount}</strong>
+        <strong>{v.name}</strong>
         <span>
-          {free >= 10 ? fmt(free) : fmt(free, 1)} GB free <span className="muted">of {v.sizeGb >= 10 ? fmt(v.sizeGb) : fmt(v.sizeGb, 1)} GB</span>
+          {fmtSize(v.freeGb)} free <span className="muted">of {fmtSize(v.sizeGb)}</span>
         </span>
       </div>
-      <div className="track" role="meter" aria-valuenow={usedPct} aria-valuemin={0} aria-valuemax={100} aria-label={`${v.mount} used`}>
+      <div className="track" role="meter" aria-valuenow={usedPct} aria-valuemin={0} aria-valuemax={100} aria-label={`${v.name} used`}>
         <div className={`fill ${cls}`} style={{ width: `${usedPct}%` }} />
-        <div className="mark w" style={{ left: `${100 - v.warnPct}%` }} title={`Warning below ${v.warnPct}% free`} />
-        <div className="mark c" style={{ left: `${100 - v.critPct}%` }} title={`Critical below ${v.critPct}% free`} />
+        <div className="mark w" style={{ left: `${100 - warn}%` }} title={`Warning below ${fmt(warn)}% free`} />
+        <div className="mark c" style={{ left: `${100 - crit}%` }} title={`Critical below ${fmt(crit)}% free`} />
       </div>
       <div className="foot">
         {fmt(usedPct)}% used.{' '}
+        {v.staleSince && `Cannot be read now, last read ${ago(v.staleSince)}. `}
         {v.fullInDays === null ? 'Not filling up.' : `At the last 7 days' rate, full in about ${v.fullInDays < 1 ? `${Math.round(v.fullInDays * 24)} hours` : `${Math.round(v.fullInDays)} days`}.`}
       </div>
     </div>

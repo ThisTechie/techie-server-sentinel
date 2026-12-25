@@ -9,7 +9,7 @@ Sentinel watches one Host (a Dell OptiPlex 3000 mini PC running Ubuntu) and tell
 
 - hardware and resource health, live and historical;
 - the Status of every Watched Service;
-- Volume free space and the Network Mount's connectivity;
+- Volume and Network Mount free space, and the Network Mount's connectivity;
 - Pending Updates, Security Updates and Reboot Required;
 - any Public Exposure the Operator has not approved;
 - Requests made in Seerr, from asking to watching (§16).
@@ -21,7 +21,6 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 - **No remediation.** Sentinel never restarts services, applies updates or changes configuration on the Host (ADR-0003). Its only write actions are approving or denying Requests in Seerr (ADR-0006) and scheduling Backups (ADR-0007).
 - **No collection of its own metrics.** Netdata is the metrics source (ADR-0001).
 - **No multi-host or multi-user support.** There is one Host and one Operator.
-- **No free-space monitoring of the Synology.** Only its connectivity is watched.
 - **No duplicate ThisTechie AI alerts.** That bot reports its own Outages, so Sentinel shows them on the Dashboard only.
 
 ## 2. Architecture
@@ -105,8 +104,11 @@ A Service Group shows the worst Status of its members, ranked Down, then Degrade
 
 - **Volumes:** `/` and `/boot/efi`.
   - Each Volume has Warning and Critical thresholds. Each threshold can be a percentage or an absolute GB amount; whichever trips first counts. Defaults are Warning below 15% free and Critical below 5% free.
-- **Fill Forecast:** a linear extrapolation of the last 7 days of Volume samples. The rule warns if the Volume will be full within 3 days.
-- **Network Mount** (the Synology): checked for connectivity only. Mount options are left as they are.
+- **Fill Forecast:** a linear extrapolation of the last 7 days of Volume samples. The rule warns if the Volume will be full within 3 days, or the Network Mount within 14.
+- **Network Mount** (the Synology): its free space has the same thresholds, Fill Forecast, bar and Report line as a Volume. Defaults are Warning below 10% or 500 GB free, and Critical below 3% or 150 GB.
+  - It is read by the Service Check's `statfs`, which runs in a child process with a timeout. Nothing else touches the mount, and mount options are left as they are.
+  - While it cannot be reached, its free space is unknown. An open Alert about its space stays open, no new one is raised, and the bar shows the last known figure and its age.
+  - Low space only raises an Alert. It doesn't change the Synology's Status, the Media Board or the bot's presence.
 
 ## 6. Updates
 
@@ -177,8 +179,8 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | Watched Service Degraded | Degraded (except ThisTechie AI) | Info | 10 min |
 | Watched Service Unknown | cannot be checked (except ThisTechie AI, a Network Mount that is not set up, containers while Docker is Down, Techie Downloader library while the Synology is Down, and public addresses while the service behind them or Tailscale has a problem) | Warning | 10 min |
 | gluetun IP leak | VPN exit IP matches home IP | Critical | immediate |
-| Volume free space | below the Volume's thresholds | Warning or Critical, per threshold | 5 min |
-| Fill Forecast | full within 3 days | Warning | — |
+| Free space | below the thresholds of a Volume or the Network Mount (§5) | Warning or Critical, per threshold | 5 min |
+| Fill Forecast | full within 3 days, or 14 for the Network Mount | Warning | — |
 | Drive health | SMART warning, or a media error in the last 30 days. New errors undo an acknowledgement | Critical | immediate |
 | Backup overdue or damaged | no good Backup within the time its schedule allows (§17); damaged is Critical | Warning | — |
 | Security updates pending | a package has waited for more than 24 h, confirmed by a check in the last 30 min | Warning | — |
@@ -394,7 +396,7 @@ A movie shows its runtime in place of the first line.
 
 - **Hours:** aired episodes requested × the show's typical runtime, so approximate. Unaired episodes are noted ("+4 still to air") but not counted.
 - **Size:** hours × the average GB per hour of the Operator's existing files, kept separately for movies and shows and for 1080p and 4K, and recalculated daily. With fewer than 5 files to go on, the starting figures below are used.
-- **Free space:** what is free on the disk holding the staging directory, less what unfinished torrents still need. Space on the Synology is not checked.
+- **Free space:** what is free on the disk holding the staging directory, less what unfinished torrents still need. Space on the Synology is watched (§5) but by choice doesn't affect the rating.
 - **Rating:** the 1080p size as a share of that free space. Light is under 25%, Heavy is 25% to 75%, Too big is over 75%. Both limits are configurable.
 - **Unknown runtime:** shows the episode count and "length unknown", with no size or rating.
 

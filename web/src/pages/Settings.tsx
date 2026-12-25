@@ -429,7 +429,7 @@ export default function Settings() {
                 const patch = (p: Partial<typeof cfg>) => set((d) => void (d.volumes[v.mount] = { ...cfg, ...p }))
                 return (
                   <fieldset key={v.mount} style={{ border: '1px solid var(--enamel)', borderRadius: 6, marginBottom: 12 }}>
-                    <legend style={{ padding: '0 6px', fontWeight: 600 }}>{v.mount} <span className="muted">({v.device})</span></legend>
+                    <legend style={{ padding: '0 6px', fontWeight: 600 }}>{v.name} <span className="muted">({v.device})</span></legend>
                     <Field label="Warning when free is below">
                       <span><Num value={cfg.warnPct} onChange={(x) => patch({ warnPct: x })} /> % or <Num value={cfg.warnGb} step={0.05} onChange={(x) => patch({ warnGb: x })} /> GB</span>
                     </Field>
@@ -445,7 +445,7 @@ export default function Settings() {
                   </fieldset>
                 )
               })}
-              <p className="muted">The Synology share is a Network Mount. Only its connection is watched, not its free space.</p>
+              <p className="muted">The Synology share is a Network Mount. While it cannot be reached, its free space is unknown, so no new Alert is raised and an open one stays.</p>
               {saveBar()}
             </>
           )}

@@ -45,8 +45,11 @@ export interface Snooze {
   until: number
 }
 
+/** A Volume, or the Network Mount, whose free space is watched in the same way. */
 export interface Volume {
+  /** Where it is mounted, or `synology` for the Network Mount. */
   mount: string
+  name: string
   device: string
   sizeGb: number
   usedGb: number
@@ -56,6 +59,8 @@ export interface Volume {
   warnGb: number
   critGb: number
   fullInDays: number | null
+  /** Set while the free space is unknown: when these figures were last read. */
+  staleSince: number | null
 }
 
 /** How the Operator can apply an update by hand. Sentinel only shows these; it never runs them (ADR-0003). */

@@ -258,6 +258,9 @@ export function fmt(v: number | null | undefined, digits = 0, unit = ''): string
   return v === null || v === undefined || !Number.isFinite(v) ? '–' : `${v.toFixed(digits)}${unit}`
 }
 
+/** "4.8 TB", "42 GB" or "0.9 GB". */
+export const fmtSize = (gb: number) => (gb >= 1000 ? `${(gb / 1000).toFixed(1)} TB` : `${gb.toFixed(gb >= 10 ? 0 : 1)} GB`)
+
 export function ago(ms: number | null): string {
   if (!ms) return 'never'
   const d = Math.max(0, Date.now() - ms) / 1000

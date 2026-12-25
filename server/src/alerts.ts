@@ -8,7 +8,7 @@ import { isHeld } from './maintenance.ts'
 import { mediaHits } from './media.ts'
 import { dim } from './netdata.ts'
 import { blockedBy, shownServices, state as serviceState, vpn } from './services.ts'
-import { recentMediaErrors, smartView, volumesView } from './storage.ts'
+import { fmtSize, recentMediaErrors, smartView, spaceNow } from './storage.ts'
 import type { Alert, RuleSetting, Severity, Snooze } from './types.ts'
 import { confirmSecurity, oldestSecuritySince, rebootRequiredSince, updatesView } from './updates.ts'
 import { fmtDuration, log } from './util.ts'
@@ -19,6 +19,8 @@ interface Hit {
   subject: string
   value: string
   severity?: Severity
+  /** Its condition cannot be judged now: an open Alert stays as it is, and no new one is raised. */
+  unknown?: true
 }
 
 export interface AlertRow {
@@ -66,7 +68,7 @@ function temp(value: number | null | undefined, subject: string): Evaluator {
   return (r) => (value === null || value === undefined ? null : value > (r.threshold ?? Infinity) ? [{ subjectKey: subject, subject, value: deg(value) }] : [])
 }
 
-function evaluators(): Record<string, Evaluator> {
+function evaluators(now: number): Record<string, Evaluator> {
   const s = ring.at(-1)
   const fresh = s && netdataOk() ? s : undefined
   const settings = getSettings()
@@ -114,26 +116,25 @@ function evaluators(): Record<string, Evaluator> {
         return [{ subjectKey: d.id, subject: d.name, value: st.detail }]
       }),
     vpn_leak: () => (!vpn.checkedAt || vpn.error ? null : vpn.leak ? [{ subjectKey: 'gluetun', subject: 'gluetun', value: 'Exit IP matches the home IP' }] : []),
-    volume_space: () => {
-      if (!netdataOk()) return null
-      return volumesView().flatMap((v): Hit[] => {
-        const cfg = settings.volumes[v.mount]
+    volume_space: () =>
+      spaceNow(now).flatMap(({ mount, volume: v }): Hit[] => {
+        const cfg = settings.volumes[mount]
         if (!cfg) return []
+        if (!v) return [{ subjectKey: mount, subject: mount, value: '', unknown: true }]
         const pct = (100 * v.freeGb) / v.sizeGb
-        const value = `${v.freeGb.toFixed(1)} GB free (${pct.toFixed(1)}%)`
-        if (pct < cfg.critPct || v.freeGb < cfg.critGb) return [{ subjectKey: v.mount, subject: v.mount, value, severity: 'Critical' }]
-        if (pct < cfg.warnPct || v.freeGb < cfg.warnGb) return [{ subjectKey: v.mount, subject: v.mount, value, severity: 'Warning' }]
+        const value = `${fmtSize(v.freeGb)} free (${pct.toFixed(1)}%)`
+        if (pct < cfg.critPct || v.freeGb < cfg.critGb) return [{ subjectKey: mount, subject: v.name, value, severity: 'Critical' }]
+        if (pct < cfg.warnPct || v.freeGb < cfg.warnGb) return [{ subjectKey: mount, subject: v.name, value, severity: 'Warning' }]
         return []
-      })
-    },
-    fill_forecast: () => {
-      if (!netdataOk()) return null
-      return volumesView().flatMap((v) => {
-        const cfg = settings.volumes[v.mount]
-        if (!cfg?.forecast || v.fullInDays === null || v.fullInDays >= cfg.forecastDays) return []
-        return [{ subjectKey: v.mount, subject: v.mount, value: `Full in ${v.fullInDays < 1 ? `${Math.round(v.fullInDays * 24)} h` : `${v.fullInDays.toFixed(1)} days`}` }]
-      })
-    },
+      }),
+    fill_forecast: () =>
+      spaceNow(now).flatMap(({ mount, volume: v }): Hit[] => {
+        const cfg = settings.volumes[mount]
+        if (!cfg?.forecast) return []
+        if (!v) return [{ subjectKey: mount, subject: mount, value: '', unknown: true }]
+        if (v.fullInDays === null || v.fullInDays >= cfg.forecastDays) return []
+        return [{ subjectKey: mount, subject: v.name, value: `Full in ${v.fullInDays < 1 ? `${Math.round(v.fullInDays * 24)} h` : `${v.fullInDays.toFixed(1)} days`}` }]
+      }),
     drive_health: () => {
       const sm = smartView()
       if (sm.health === 'Unknown') return null
@@ -198,7 +199,7 @@ export function isSnoozed(rule: string, subjectKey: string, now = Date.now()): b
 
 export function evaluate(now = Date.now()): void {
   const settings = getSettings()
-  const evs = evaluators()
+  const evs = evaluators(now)
   const open = openAlerts()
   for (const rule of settings.rules) {
     const ev = evs[rule.id]
@@ -211,9 +212,11 @@ export function evaluate(now = Date.now()): void {
       continue
     }
     if (hits === null) continue
+    const unknown = new Set(hits.filter((h) => h.unknown).map((h) => h.subjectKey))
+    hits = hits.filter((h) => !h.unknown)
     const hitKeys = new Set(hits.map((h) => h.subjectKey))
 
-    for (const a of open.filter((a) => a.rule === rule.id && !hitKeys.has(a.subject_key))) {
+    for (const a of open.filter((a) => a.rule === rule.id && !hitKeys.has(a.subject_key) && !unknown.has(a.subject_key))) {
       db.prepare('UPDATE alerts SET resolved_at = ? WHERE id = ?').run(now, a.id)
       log.info(`Resolved: ${ruleName(a.rule)} – ${a.subject}`)
       emit({ type: 'resolved', alert: { ...a, resolved_at: now } })

@@ -6,6 +6,7 @@ import { dockerGet, inspectContainer } from './docker.ts'
 import { exposureState } from './exposure.ts'
 import { netdataInfo } from './netdata.ts'
 import { publicCheck } from './publicCheck.ts'
+import { noteSynologySpace } from './storage.ts'
 import type { ServiceKind, Status, WatchedService } from './types.ts'
 import { errMsg, fetchJson, fetchWithTimeout, log, run } from './util.ts'
 
@@ -180,12 +181,14 @@ async function synologyCheck(): Promise<CheckOutcome> {
   if (ping.code !== 0) return { status: 'down', detail: 'NAS unreachable (no ping reply)' }
   if (!(await tcpOpen(ENV.nasHost, 2049, timeout))) return { status: 'down', detail: 'NAS reachable, but the NFS port is closed' }
   const t0 = performance.now()
-  const st = await run('stat', ['-f', '-c', '%b', ENV.nasMount], timeout)
+  const st = await run('stat', ['-f', '-c', '%S %b %a', ENV.nasMount], timeout)
   const ms = Math.round(performance.now() - t0)
   if (st.timedOut) return { status: 'down', detail: `NAS reachable, NFS port open, but the mount did not answer within ${timeout / 1000} s` }
   if (st.code !== 0) return { status: 'down', detail: `statfs failed: ${st.stderr.trim().slice(0, 100)}` }
   const mounted = fs.readFileSync('/proc/mounts', 'utf8').split('\n').some((l) => l.split(' ')[1] === ENV.nasMount && l.split(' ')[2].startsWith('nfs'))
   if (!mounted) return { status: 'down', detail: 'NAS reachable, but the share is not mounted' }
+  const [block, total, free] = st.stdout.trim().split(' ').map(Number)
+  if (total > 0) noteSynologySpace(free * block, total * block)
   return { status: ms > 2000 ? 'degraded' : 'up', detail: `NAS reachable, NFS port open, mounted, statfs in ${ms} ms` }
 }
 
@@ -433,14 +436,17 @@ export function blockedBy(d: ServiceDef): string | null {
 
 async function runOne(def: ServiceDef): Promise<void> {
   let out: CheckOutcome
+  let timer: NodeJS.Timeout | undefined
   try {
     out = await Promise.race([
       // Unknown leaves the count of failed checks alone, so the service is judged afresh afterwards.
       (def.behind || def.needs) && blockedBy(def) ? { status: 'unknown' as const, detail: `Not checked, because ${blockedBy(def)} has a problem` } : def.check(),
-      new Promise<CheckOutcome>((r) => setTimeout(() => r({ status: 'unknown', detail: 'Service Check timed out' }), 20_000)),
+      new Promise<CheckOutcome>((r) => (timer = setTimeout(() => r({ status: 'unknown', detail: 'Service Check timed out' }), 20_000))),
     ])
   } catch (e) {
     out = { status: 'unknown', detail: `Service Check failed: ${errMsg(e)}` }
+  } finally {
+    clearTimeout(timer)
   }
   const now = Date.now()
   const prev = state.get(def.id)

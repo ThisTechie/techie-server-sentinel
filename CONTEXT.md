@@ -95,11 +95,11 @@ A local filesystem on the Host whose free space Sentinel watches against Operato
 _Avoid_: Disk, drive, partition
 
 **Fill Forecast**:
-The projected time until a Volume is full, extrapolated from its recent fill rate.
+The projected time until a Volume or Network Mount is full, extrapolated from its recent fill rate.
 _Avoid_: ETA, prediction
 
 **Network Mount**:
-Remote storage mounted on the Host (e.g. the Synology share). It is a Watched Service checked for connectivity only; it is not a Volume and its free space is not watched.
+Remote storage mounted on the Host (e.g. the Synology share). It is a Watched Service, and its free space is watched against Operator-set thresholds like a Volume's. It is not a Volume, because it can be unreachable: its free space is then unknown, which is not a breach.
 _Avoid_: Network Volume, NAS, share
 
 ### Updates
