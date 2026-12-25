@@ -160,6 +160,24 @@ export interface Usage {
   checkedAt: number | null
 }
 
+export type HomePcCondition = 'awake' | 'asleep' | 'unknown'
+
+export interface HomePcWake {
+  startedAt: number
+  endedAt: number | null
+  /** Null while it is under way. `sent` means the Home PC already looked Awake, so the effect is unknown. */
+  result: 'awake' | 'sent' | 'no-sign' | 'failed' | null
+  message: string
+}
+
+export interface HomePc {
+  name: string
+  /** `asleep` covers being shut down too: they look the same from here. */
+  condition: HomePcCondition
+  /** The Wake under way, or one that ended recently. */
+  wake: HomePcWake | null
+}
+
 export interface Snapshot {
   generatedAt: number
   usage: Usage
@@ -171,6 +189,8 @@ export interface Snapshot {
   snoozes: Snooze[]
   /** Set while Alert messages are held back for planned work. */
   maintenance: { startedAt: number; until: number } | null
+  /** Null when none is set up. */
+  homePc: HomePc | null
   volumes: Volume[]
   updates: PendingUpdate[]
   updateSources: UpdateSourceState[]

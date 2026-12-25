@@ -185,6 +185,24 @@ _Avoid_: Missed, late
 Holding a due Backup while people are playing or watching, up to the Operator's longest wait, if there is one.
 _Avoid_: Snooze (which is for Alert Rules), pause (which is for whole days)
 
+### Home PC
+
+**Home PC**:
+The Operator's own computer on the Host's home network, which Sentinel can wake. It is not a Watched Service: being off is normal, so it never raises an Alert or affects any Status. Sentinel shows it to the Operator by its device name.
+_Avoid_: PC, desktop, machine, Watched Service
+
+**Awake**:
+The condition of the Home PC when it can be reached over the network.
+_Avoid_: Up (a Watched Service's Status), online, on
+
+**Asleep or off**:
+The condition of the Home PC when it cannot be reached. Sentinel cannot tell sleep from shutdown, so it never claims either one. When the check itself could not run, the condition is Unknown instead.
+_Avoid_: Down (a Watched Service's Status), offline
+
+**Wake**:
+One confirmed attempt by the Operator to bring the Home PC to Awake. It succeeds when the Home PC goes from not Awake to Awake, and otherwise ends without a result after a set time. If the Home PC already looked Awake, the result cannot be known. Only one can be in progress, wherever it was started.
+_Avoid_: Boot, start, power on, ping
+
 ### ThisTechie AI
 
 **ThisTechie AI**:

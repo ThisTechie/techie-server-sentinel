@@ -6,6 +6,7 @@ import { acknowledge, olderAlerts, snooze, snoozeAlert, unsnooze } from './alert
 import { BackupInputError, backupView, PeopleOnline, pauseBackups, runBackupNow, saveBackupSettings } from './backup.ts'
 import { ENV, RULE_INFO } from './config.ts'
 import { getSettings, kvGet, saveSettings } from './db.ts'
+import { startWake, WakeError } from './homePc.ts'
 import { discordChannels, discordGuilds, sendReport, sendTestMessage } from './discord.ts'
 import { exposureState } from './exposure.ts'
 import { history, RANGE_SECONDS, spaceHistory } from './history.ts'
@@ -267,6 +268,15 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     }
     log.info(`Backups: ${route} from the Dashboard`)
     return send(res, 200, backupView())
+  }
+  if (route === 'POST /api/home-pc/wake') {
+    try {
+      startWake('Dashboard')
+    } catch (e) {
+      if (e instanceof WakeError) throw new HttpError(409, e.message)
+      throw e
+    }
+    return send(res, 202, { ok: true })
   }
   if (route === 'POST /api/updates/check') {
     void checkDueSources(true)

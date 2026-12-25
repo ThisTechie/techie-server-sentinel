@@ -4,6 +4,7 @@ import { getSettings } from './db.ts'
 import { discordStatus } from './discord.ts'
 import { exposureState } from './exposure.ts'
 import { historyFrom } from './history.ts'
+import { homePc } from './homePc.ts'
 import { containersView, hostInfo, sensorsView } from './hostinfo.ts'
 import { netdataOk } from './live.ts'
 import { maintenance } from './maintenance.ts'
@@ -30,6 +31,7 @@ export async function snapshot(): Promise<Snapshot> {
     alerts: alertsView(),
     snoozes: snoozesView(),
     maintenance: maintenance(),
+    homePc: homePc(),
     volumes: volumesView(),
     updates: u.updates,
     updateSources: u.sources,

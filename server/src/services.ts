@@ -3,6 +3,7 @@ import net from 'node:net'
 import { ENV } from './config.ts'
 import { getSettings, recordCheck, restoreCheck, timeline, uptimePct } from './db.ts'
 import { dockerGet, inspectContainer } from './docker.ts'
+import { noteHomePc, type TailscaleStatus } from './homePc.ts'
 import { exposureState } from './exposure.ts'
 import { netdataInfo } from './netdata.ts'
 import { publicCheck } from './publicCheck.ts'
@@ -244,8 +245,10 @@ export const SERVICES: ServiceDef[] = [
     kind: 'tailscale',
     async check() {
       const r = await run('tailscale', ['status', '--json'], 5000)
+      if (r.code !== 0) noteHomePc(null)
       if (r.code !== 0) return { status: 'down', detail: `tailscale status failed: ${r.stderr.trim().slice(0, 100) || 'no output'}` }
-      const d = JSON.parse(r.stdout) as { BackendState: string; Self: { Online: boolean; DNSName: string } }
+      const d = JSON.parse(r.stdout) as TailscaleStatus
+      noteHomePc(d)
       const name = d.Self.DNSName.split('.')[0]
       if (d.BackendState !== 'Running') return { status: 'down', detail: `Backend is ${d.BackendState}` }
       if (!d.Self.Online) return { status: 'degraded', detail: 'Running, but not online with the coordination server' }

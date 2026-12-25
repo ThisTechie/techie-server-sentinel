@@ -129,6 +129,26 @@ button, input, select { font: inherit; color: inherit; }
   align-items: center;
   gap: var(--s2);
 }
+.topbar .home-pc {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  max-width: 44ch;
+  font-size: 0.85rem;
+  color: var(--ink-dim);
+}
+/* Long results wrap beside the lamp, not under it. */
+.topbar .home-pc [role='status'] { flex: 1 1 0; }
+.topbar .home-pc .state { padding: 0; border: 0; background: none; cursor: pointer; }
+.topbar .home-pc .state:hover { color: var(--ink); text-decoration: underline; }
+/* Not a Status lamp: being off is normal, so it is never amber or red. */
+.pc-lamp { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--unknown); }
+.pc-lamp.awake { border-color: var(--up); background: var(--up); }
+.pc-lamp.unknown { border-style: dashed; }
+.pc-lamp.waking { border-color: var(--data); border-right-color: transparent; animation: pc-waking 1s linear infinite; }
+@keyframes pc-waking { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pc-lamp.waking { animation: none; } }
 .topbar .feed.lost { color: var(--down); font-weight: 400; }
 
 .nav {

@@ -13,6 +13,7 @@ import {
   RESTJSONErrorCodes,
   SlashCommandBuilder,
   type AutocompleteInteraction,
+  type ButtonInteraction,
   type ChatInputCommandInteraction,
   type Guild,
   type Interaction,
@@ -23,6 +24,7 @@ import { ENV, RULES } from './config.ts'
 import { db, getSettings, kvGet, kvSet, onSettings } from './db.ts'
 import { onMediaButton, onMediaModal, syncMedia, testPayload, type EditResult, type Messenger, type Payload, type SendResult } from './discordMedia.ts'
 import { exposureState } from './exposure.ts'
+import { homePc, onHomePc, startWake, WakeError } from './homePc.ts'
 import { ring } from './live.ts'
 import { endMaintenance, maintenance, onMaintenance, pendingSummary, startMaintenance, summarySent, wasHeld } from './maintenance.ts'
 import { mediaLinks, onMedia, setReachable } from './media.ts'
@@ -31,13 +33,15 @@ import { enqueue, flush, type Delivery, type DeliveryResult } from './outbox.ts'
 import { buildReport, type Report, type ReportKind } from './reports.ts'
 import { onServiceChange, servicesView, shownServices, state as serviceState } from './services.ts'
 import { groupsView } from './snapshot.ts'
-import type { Severity, Status } from './types.ts'
+import type { HomePcCondition, Severity, Status } from './types.ts'
 import { rebootRequiredSince, updatesView } from './updates.ts'
 import { errMsg, fmtDuration, log } from './util.ts'
 
 const DASHBOARD = `https://${ENV.tailnetName}:${ENV.dashboardPort}`
 const COLOR: Record<Severity | 'Resolved', number> = { Critical: 0xff453a, Warning: 0xffb020, Info: 0x64d2ff, Resolved: 0x32d74b }
 const LAMP: Record<Status, string> = { up: '🟢', degraded: '🟡', down: '🔴', unknown: '⚪' }
+const PC_LAMP: Record<HomePcCondition, string> = { awake: '🟢', asleep: '⚫', unknown: '⚪' }
+const PC_WORD: Record<HomePcCondition, string> = { awake: 'Awake', asleep: 'Asleep or off', unknown: 'Unknown' }
 const SNOOZE_HOURS = [1, 4, 24]
 
 let client: Client | null = null
@@ -202,15 +206,65 @@ function statusEmbed(): EmbedBuilder {
       value: [`CPU ${s.cpu.toFixed(0)}% · ${s.tPkg ?? '?'} °C`, `Memory ${s.memUsed.toFixed(1)} GiB used`, `NVMe ${s.tNvme?.toFixed(0) ?? '?'} °C · Fan ${s.fanRpm ?? '?'} rpm`].join('\n'),
     })
   }
+  const pc = homePc()
+  if (pc) e.addFields({ name: pc.name, value: pc.wake && !pc.wake.endedAt ? pc.wake.message : `${PC_LAMP[pc.condition]} ${PC_WORD[pc.condition]}` })
   e.addFields({ name: 'Alerts', value: firing.length ? firing.slice(0, 8).map((a) => `${a.severity} · ${ruleName(a.rule)} · ${a.subject}`).join('\n') : 'None Firing' })
   return e
 }
 
+// ---------- the Home PC (ADR-0009) ----------
+
+const buttons = (...b: ButtonBuilder[]) => [new ActionRowBuilder<ButtonBuilder>().addComponents(...b)]
+
+function statusButtons(): ActionRowBuilder<ButtonBuilder>[] {
+  const pc = homePc()
+  if (!pc) return []
+  const waking = !!pc.wake && !pc.wake.endedAt
+  return buttons(
+    new ButtonBuilder()
+      .setCustomId('pc:ask')
+      .setLabel(waking ? 'Waking…' : `Wake ${pc.name}`)
+      .setStyle(waking || pc.condition === 'awake' ? ButtonStyle.Secondary : ButtonStyle.Primary)
+      .setDisabled(waking),
+  )
+}
+
+/** Asks first, in a reply only the Operator sees. */
+async function askToWake(i: ChatInputCommandInteraction | ButtonInteraction): Promise<void> {
+  const pc = homePc()
+  if (!pc || (pc.wake && !pc.wake.endedAt)) return void (await i.reply({ ephemeral: true, content: pc ? `${pc.name} is already being woken.` : 'No PC to wake is set up.' }))
+  await i.reply({
+    ephemeral: true,
+    content: pc.condition === 'awake' ? `${pc.name} looks awake already. Send a wake packet anyway?` : `Wake ${pc.name}?`,
+    components: buttons(
+      new ButtonBuilder().setCustomId('pc:wake').setLabel('Yes, wake it').setStyle(ButtonStyle.Primary),
+      new ButtonBuilder().setCustomId('pc:cancel').setLabel('Cancel').setStyle(ButtonStyle.Secondary),
+    ),
+  })
+}
+
+async function onHomePcButton(i: ButtonInteraction): Promise<void> {
+  if (i.customId === 'pc:ask') return askToWake(i)
+  if (i.customId === 'pc:cancel') return void (await i.update({ content: 'Cancelled.', components: [] }))
+  await i.deferUpdate()
+  try {
+    const { message, done } = startWake('Discord')
+    // The Wake goes on even if this reply cannot be edited.
+    await i.editReply({ content: message, components: [] }).catch((e) => log.warn('Wake reply failed:', errMsg(e)))
+    await i.editReply({ content: await done, components: [] })
+  } catch (e) {
+    if (!(e instanceof WakeError)) throw e
+    await i.editReply({ content: `${e.message}.`, components: [] })
+  }
+}
+
 const STATUS_KEY = 'discord.statusBoard'
 let updatingStatus = false
+let updateAgain = false
 
 async function updateStatusBoard(): Promise<void> {
-  if (updatingStatus) return
+  // What changed meanwhile, such as the end of a Wake, must not wait for the next minute.
+  if (updatingStatus) return void (updateAgain = true)
   updatingStatus = true
   try {
     const id = getSettings().discord.statusChannelId
@@ -220,11 +274,17 @@ async function updateStatusBoard(): Promise<void> {
       if (!kvGet<BoardRef>(STATUS_KEY)) kvSet(STATUS_KEY, { channelId: id, messageId: old })
       db.prepare('DELETE FROM kv WHERE key = ?').run(`discord.statusMessage.${id}`)
     }
-    await syncBoard(id, kvGet<BoardRef>(STATUS_KEY), boardPort('Status Board', statusEmbed()), (r) => kvSet(STATUS_KEY, r))
+    await syncBoard(id, kvGet<BoardRef>(STATUS_KEY), boardPort('Status Board', statusEmbed(), statusButtons()), (r) => kvSet(STATUS_KEY, r))
   } finally {
     updatingStatus = false
+    if (updateAgain) {
+      updateAgain = false
+      statusSoon()
+    }
   }
 }
+
+const statusSoon = () => void (ready && updateStatusBoard().catch((e) => log.warn('Status Board update failed:', errMsg(e))))
 
 // ---------- Media Board and presence ----------
 
@@ -260,7 +320,7 @@ function mediaBoardEmbed(m: MediaStatus): EmbedBuilder {
 }
 
 /** One message that is edited in place. */
-function boardPort(name: string, embed: EmbedBuilder): BoardPort {
+function boardPort(name: string, embed: EmbedBuilder, components: ActionRowBuilder<ButtonBuilder>[] = []): BoardPort {
   const attempt = async (what: string, f: () => Promise<unknown>) => {
     try {
       await f()
@@ -278,10 +338,10 @@ function boardPort(name: string, embed: EmbedBuilder): BoardPort {
   }
   return {
     async send(channelId) {
-      const msg = await (await channel(channelId))?.send({ embeds: [embed] })
+      const msg = await (await channel(channelId))?.send({ embeds: [embed], components })
       return msg ? { channelId, messageId: msg.id } : null
     },
-    edit: (ref) => attempt('edit', async () => (await messages(ref)).edit(ref.messageId, { embeds: [embed] })),
+    edit: (ref) => attempt('edit', async () => (await messages(ref)).edit(ref.messageId, { embeds: [embed], components })),
     remove: (ref) => attempt('removal', async () => (await messages(ref)).delete(ref.messageId)),
   }
 }
@@ -355,6 +415,7 @@ const DURATIONS: Record<string, number> = { '1h': 1, '4h': 4, '24h': 24, '7d': 1
 const MAINTENANCE: Record<string, number> = { '30 minutes': 30, '1 hour': 60, '2 hours': 120, '4 hours': 240, '8 hours': 480, 'end now': 0 }
 
 function commands() {
+  const pc = homePc()
   return [
     new SlashCommandBuilder().setName('status').setDescription('Status of every Service Group, plus headline metrics'),
     new SlashCommandBuilder()
@@ -393,6 +454,7 @@ function commands() {
           .setRequired(true)
           .addChoices(...Object.keys(MAINTENANCE).map((d) => ({ name: d, value: d }))),
       ),
+    ...(pc ? [new SlashCommandBuilder().setName('wake').setDescription(`Wake ${pc.name}. Asks first`)] : []),
     new SlashCommandBuilder().setName('updates').setDescription('List Pending Updates, Security Updates first'),
   ].map((c) => c.toJSON())
 }
@@ -450,6 +512,8 @@ async function onCommand(i: ChatInputCommandInteraction): Promise<void> {
       endMaintenance()
       return void (await i.reply({ ephemeral: true, content: was ? 'Maintenance ended.' : 'Maintenance was not on.' }))
     }
+    case 'wake':
+      return askToWake(i)
     case 'updates': {
       const u = updatesView().updates.sort((a, b) => Number(!!b.security) - Number(!!a.security))
       const reboot = rebootRequiredSince()
@@ -484,6 +548,7 @@ async function onInteraction(i: Interaction): Promise<void> {
     if (i.isChatInputCommand()) return await onCommand(i)
     if (i.isModalSubmit()) return i.customId.startsWith('media:') ? await onMediaModal(i) : undefined
     if (i.customId.startsWith('media:')) return await onMediaButton(i)
+    if (i.customId.startsWith('pc:')) return await onHomePcButton(i)
     const [kind, a, b] = i.customId.split(':')
     if (kind === 'ack') {
       const row = acknowledge(Number(a))
@@ -621,6 +686,7 @@ export async function startDiscord(): Promise<void> {
     if (prev?.status !== next.status) refreshSoon()
   })
   onSettings(() => refreshSoon(500))
+  onHomePc(statusSoon)
   onMaintenance(() => {
     refreshSoon(500)
     flushAlerts()
@@ -637,7 +703,7 @@ export async function startDiscord(): Promise<void> {
   let lastGuild = getSettings().discord.guildId
   setInterval(() => {
     if (!ready) return
-    updateStatusBoard().catch((e) => log.warn('Status Board update failed:', errMsg(e)))
+    statusSoon()
     void refreshMedia()
     const g = getSettings().discord.guildId
     if (g !== lastGuild) {

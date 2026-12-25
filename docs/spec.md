@@ -18,7 +18,7 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 
 ### Non-goals
 
-- **No remediation.** Sentinel never restarts services, applies updates or changes configuration on the Host (ADR-0003). Its only write actions are approving or denying Requests in Seerr (ADR-0006) and scheduling Backups (ADR-0007).
+- **No remediation.** Sentinel never restarts services, applies updates or changes configuration on the Host (ADR-0003). Its only write actions are approving or denying Requests in Seerr (ADR-0006), scheduling Backups (ADR-0007) and waking the Home PC (ADR-0009).
 - **No collection of its own metrics.** Netdata is the metrics source (ADR-0001).
 - **No multi-host or multi-user support.** There is one Host and one Operator.
 - **No duplicate ThisTechie AI alerts.** That bot reports its own Outages, so Sentinel shows them on the Dashboard only.
@@ -203,7 +203,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 |---|---|
 | #alerts | One message per Alert: Severity, rule, detail, and a link to the Dashboard. Each has **Acknowledge** and **Snooze** buttons (1 h, 4 h, 24 h). Resolved Alerts are posted as replies. Messages wait in the database until Discord accepts them, for up to 7 days, and say so when they are late. An Alert that ended before it could be sent arrives as one message, without a mention. |
 | #reports | A daily Report at 09:00 and a weekly Report on Mondays. If Discord cannot be reached, it is tried again every minute for 6 hours |
-| #status | The **Status Board**: a single message, edited in place every minute, showing every Service Group and Watched Service |
+| #status | The **Status Board**: a single message, edited in place every minute, showing every Service Group and Watched Service, and the Home PC with a **Wake** button (§18) |
 
 **Media Board.** Optional, and off until a channel is picked in Settings, Media requests. It is one message in any Guild Sentinel is in, normally the one shared with Requesters. It uses the Service Checks in §4 and the Funnel state in §7, and never shows Check Result details, which can hold addresses.
 
@@ -232,6 +232,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | `/ack <alert>` | Acknowledges an Alert |
 | `/snooze <rule> <duration>` | Snoozes a whole Alert Rule, found by typing part of its name |
 | `/maintenance <duration>` | Starts, changes or ends Maintenance (§8) |
+| `/wake` | Wakes the Home PC, after asking (§18). Only when one is set up |
 | `/updates` | Lists Pending Updates, highlighting Security Updates |
 
 ## 10. Dashboard
@@ -478,3 +479,19 @@ The rating is cautious: it assumes the whole Request is on the disk at once, tho
 The service checks Jellyfin and Minecraft itself. Sentinel shares its own counts in `data/usage.json`, so players in other AMP games hold a Backup too.
 
 **Overdue** means no good Backup for 1 day (every 6 h), 1.5 days (12 h), 2 days (nightly), 5 days (twice a week) or 9 days (weekly). The service works out the time; a pause stops the clock.
+
+## 18. Home PC
+
+Optional. The Operator's own computer, set with `SENTINEL_HOME_PC_NAME` and `SENTINEL_HOME_PC_MAC` in `.env`, and shown by that name. Without both, nothing about it appears.
+
+**Condition.** Awake, Asleep or off, or Unknown. It comes from the device's Online field in `tailscale status`, which the Tailscale Service Check already reads every minute. Unknown means that Tailscale on the Host is not connected, does not list the device, or has not been checked lately. It is not a Watched Service: it raises no Alerts, has no uptime, and does not affect any Status, the Status Board's colour or Presence.
+
+Measured in December 2026: Tailscale showed the PC as offline within 10 s of a shutdown and about 95 s of sleep, and as online 125 s after waking from shutdown (before anyone signed in) and 10 s after waking from sleep.
+
+**Waking.** From the Dashboard's top bar, the Status Board's button or `/wake`. Each asks first, and only the Operator can use them. It is always offered, because the condition can be out of date, but less prominently while the PC looks Awake.
+
+1. Three Wake on LAN packets are broadcast on `SENTINEL_LAN_IF`, a second apart.
+2. The condition is checked every 5 s until the PC is Awake, for up to 5 minutes.
+3. The result is shown where it was asked for, and in the top bar: for a minute if it worked, and for 10 minutes if it did not, or until the PC is Awake after all. It is also logged, but not in Reports.
+
+If the PC already looked Awake, the packets are sent and the message says that the effect cannot be known. Only one Wake runs at a time, and a restart of Sentinel ends it.

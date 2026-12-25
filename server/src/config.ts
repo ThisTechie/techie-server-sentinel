@@ -14,6 +14,12 @@ function portRange(v: string): [number, number] {
   return [from, to]
 }
 
+function mac(name: string): string {
+  const v = env(name)
+  if (v && !/^[0-9a-f]{2}([:-][0-9a-f]{2}){5}$/i.test(v)) throw new Error(`${name} is not a MAC address: ${v}`)
+  return v
+}
+
 /** Secrets and deployment facts. Only ever read from the environment (.env), never the Dashboard. */
 export const ENV = {
   root: ROOT,
@@ -30,6 +36,9 @@ export const ENV = {
   deadmanUrl: env('HEALTHCHECK_URL'),
   netdataUrl: env('NETDATA_URL', 'http://127.0.0.1:19999'),
   lanInterface: env('SENTINEL_LAN_IF', 'eth0'),
+  /** The Home PC: its Tailscale device name, and its network card's address. Both are needed (ADR-0009). */
+  homePcName: env('SENTINEL_HOME_PC_NAME'),
+  homePcMac: mac('SENTINEL_HOME_PC_MAC'),
   nasHost: env('SENTINEL_NAS_HOST'),
   nasMount: env('SENTINEL_NAS_MOUNT'),
   ramClock: env('SENTINEL_RAM_CLOCK', '3200 MT/s'),
