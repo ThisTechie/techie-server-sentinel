@@ -9,7 +9,7 @@ Sentinel watches one Host (a Dell OptiPlex 3000 mini PC running Ubuntu) and tell
 
 - hardware and resource health, live and historical;
 - the Status of every Watched Service;
-- Volume free space and the Network Mount's connectivity;
+- Volume and Network Mount free space, and the Network Mount's connectivity;
 - Pending Updates, Security Updates and Reboot Required;
 - any Public Exposure the Operator has not approved;
 - Requests made in Seerr, from asking to watching (§16).
@@ -21,7 +21,6 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 - **No remediation.** Sentinel never restarts services, applies updates or changes configuration on the Host (ADR-0003). Its only write actions are approving or denying Requests in Seerr (ADR-0006) and scheduling Backups (ADR-0007).
 - **No collection of its own metrics.** Netdata is the metrics source (ADR-0001).
 - **No multi-host or multi-user support.** There is one Host and one Operator.
-- **No free-space monitoring of the Synology.** Only its connectivity is watched.
 - **No duplicate ThisTechie AI alerts.** That bot reports its own Outages, so Sentinel shows them on the Dashboard only.
 
 ## 2. Architecture
@@ -62,16 +61,19 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 | Cooling | CPU fan rpm and duty % |
 | Disk | Throughput, IOPS, utilisation, and latency per device. SMART data comes from Netdata's nvme collector, refreshed hourly: health, wear %, media errors, power-on hours and unsafe shutdowns. |
 | Network | Throughput and errors per interface: LAN, `tailscale0`, and the gluetun tunnel |
-| Containers | CPU, memory, network, and restart count per container |
+| Media playback | CPU used by Jellyfin, Plex and Tailscale as a share of the whole CPU, and how many people are watching Jellyfin (recorded, but not charted). From the kernel's count for each systemd unit, which covers every process it starts, such as ffmpeg. Playback is not told apart from other work such as library scans. Reading from the Synology is done by the kernel for no app in particular, and graphics chip work is not measured. |
+| Apps and containers | CPU as a share of the whole, memory without file cache, and restarts per container; CPU and memory for Jellyfin and Plex |
 | Host | Uptime, last boot time, kernel version |
 
 - **Live view:** the Dashboard streams 1-second samples, relayed by the server from Netdata over SSE or WebSocket.
-- **History:** Sentinel averages the live samples into one-minute buckets and keeps them in SQLite for 7 days, because Netdata keeps no per-thread CPU or gluetun tunnel history.
+- **History:** Sentinel averages the live samples into one-minute buckets and keeps them in SQLite for 8 days, then as hourly averages and peaks for good, because Netdata keeps no per-thread CPU, per-app CPU or gluetun tunnel history.
+  - A peak is the highest one-minute average within the hour, or the lowest for available memory and fan speed.
+  - Hours are summed up as they end, and at start for any that are missing.
 - **If Netdata is unreachable:** the Dashboard shows "No live metrics" and the *Netdata unreachable* Alert Rule fires.
 
 ## 4. Watched Services and Service Checks
 
-A Service Check produces a Check Result with a Status (Up, Degraded, Down or Unknown) and a one-line detail. A Watched Service raises Down after **3 consecutive failed checks**. A check that cannot run returns Unknown and never counts as Down, but has its own Alert Rule (§8). The count of failed checks survives a restart of Sentinel, so an open Alert stays open.
+A Service Check produces a Check Result with a Status (Up, Degraded, Down or Unknown) and a one-line detail. A Watched Service raises Down after **3 consecutive failed checks**, or after a time set for that service in Settings ("Alert after", 10 minutes for Techie Downloader library and unset for the rest). Time spent Unknown doesn't count towards it. A check that cannot run returns Unknown and never counts as Down, but has its own Alert Rule (§8). The count of failed checks survives a restart of Sentinel, so an open Alert stays open.
 
 A Service Group shows the worst Status of its members, ranked Down, then Degraded, then Unknown, then Up. Alerts are always raised against individual services, never against a group.
 
@@ -86,8 +88,10 @@ A Service Group shows the worst Status of its members, ranked Down, then Degrade
 | Media servers | Plex | systemd unit active, and an HTTP request to :32400 succeeds |
 | Media servers | Jellyfin | systemd unit active, and an HTTP request to :8096 succeeds |
 | Media servers | Techie Downloader | Container running and healthy, and `GET 127.0.0.1:8447/healthz` succeeds. Degraded if it reports a problem: the Premium sign-in needs renewing, a yt-dlp update failed, or storage is full. |
-| Game | AMP | Container up, and its panel answers HTTP |
+| Media servers | Techie Downloader library | Container running and healthy. Not checked while the Synology is Down, because it cannot work without it. |
+| Game | AMP | Container up, and its panel answers HTTP. `ampinstmgr`, which starts and stops AMP with the Host, is judged with it: Down says so if that unit failed, and AMP running without it is Degraded. |
 | Game | playit | systemd unit active |
+| Host services | AMP isolation | `amp-isolation.service` active: the Operator's own firewall that keeps AMP away from programs on the Host. Watched only if that unit is installed. The rules themselves can only be read by root, so removing them by hand goes unnoticed. |
 | Host services | Samba | `smbd` and `nmbd` active |
 | Host services | Docker (**Critical Service**) | Unit active, and the API answers |
 | Host services | Netdata | Unit active, and the API answers |
@@ -103,8 +107,11 @@ A Service Group shows the worst Status of its members, ranked Down, then Degrade
 
 - **Volumes:** `/` and `/boot/efi`.
   - Each Volume has Warning and Critical thresholds. Each threshold can be a percentage or an absolute GB amount; whichever trips first counts. Defaults are Warning below 15% free and Critical below 5% free.
-- **Fill Forecast:** a linear extrapolation of the last 7 days of Volume samples. The rule warns if the Volume will be full within 3 days.
-- **Network Mount** (the Synology): checked for connectivity only. Mount options are left as they are.
+- **Fill Forecast:** a linear extrapolation of the last 7 days of Volume samples. The rule warns if the Volume will be full within 3 days, or the Network Mount within 14.
+- **Network Mount** (the Synology): its free space has the same thresholds, Fill Forecast, bar and Report line as a Volume. Defaults are Warning below 10% or 500 GB free, and Critical below 3% or 150 GB.
+  - It is read by the Service Check's `statfs`, which runs in a child process with a timeout. Nothing else touches the mount, and mount options are left as they are.
+  - While it cannot be reached, its free space is unknown. An open Alert about its space stays open, no new one is raised, and the bar shows the last known figure and its age.
+  - Low space only raises an Alert. It doesn't change the Synology's Status, the Media Board or the bot's presence.
 
 ## 6. Updates
 
@@ -171,12 +178,12 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | CPU usage | above 90% | Warning | 15 min |
 | Memory available | below 10% | Warning | 5 min |
 | Swap used | above 50% | Warning | 10 min |
-| Watched Service Down | 3 failed checks in a row | Warning (Critical for Critical Services) | — |
+| Watched Service Down | 3 failed checks in a row, or the service's own "Alert after" time | Warning (Critical for Critical Services) | — |
 | Watched Service Degraded | Degraded (except ThisTechie AI) | Info | 10 min |
-| Watched Service Unknown | cannot be checked (except ThisTechie AI, a Network Mount that is not set up, containers while Docker is Down, and public addresses while the service behind them or Tailscale has a problem) | Warning | 10 min |
+| Watched Service Unknown | cannot be checked (except ThisTechie AI, a Network Mount that is not set up, containers while Docker is Down, Techie Downloader library while the Synology is Down, and public addresses while the service behind them or Tailscale has a problem) | Warning | 10 min |
 | gluetun IP leak | VPN exit IP matches home IP | Critical | immediate |
-| Volume free space | below the Volume's thresholds | Warning or Critical, per threshold | 5 min |
-| Fill Forecast | full within 3 days | Warning | — |
+| Free space | below the thresholds of a Volume or the Network Mount (§5) | Warning or Critical, per threshold | 5 min |
+| Fill Forecast | full within 3 days, or 14 for the Network Mount | Warning | — |
 | Drive health | SMART warning, or a media error in the last 30 days. New errors undo an acknowledgement | Critical | immediate |
 | Backup overdue or damaged | no good Backup within the time its schedule allows (§17); damaged is Critical | Warning | — |
 | Security updates pending | a package has waited for more than 24 h, confirmed by a check in the last 30 min | Warning | — |
@@ -240,9 +247,12 @@ Names, device ids and paths must match a strict pattern before they are placed i
    - The service **schematic**: the Host with its Service Groups and services, shown with Status lamps. gluetun and qbittorrent are drawn connected, to show that qbittorrent's traffic runs through gluetun.
    - Temperatures with sparklines, fan, Storage bars with the Fill Forecast, and live CPU, Memory and Network charts.
    - Firing Alerts, an Updates summary, and Host info.
-2. **Metrics:** charts for every metric in §3, with a range picker (15 m, 1 h, 6 h, 24 h, 7 d) and threshold lines drawn from the Alert Rules.
+2. **Metrics:** charts for every metric in §3, with a range picker and threshold lines drawn from the Alert Rules.
+   - Up to 7 days (15 m live, 1 h, 6 h, 24 h, 7 d), from one-minute averages.
+   - 30 days (2 h per point), 90 days (6 h), 1 year (1 day), and all time (whole days per point) once there is over a year. These come from the hourly history, with a fainter line for each peak. Gaps stay gaps.
+   - Free space of `/` and the Synology, with their Warning and Critical limits. Ranges under a day show the last 24 h, because it is sampled every 10 minutes.
 3. **Services:** every service with its Status, last-check detail, 30-day uptime and a 24-hour status strip.
-4. **Alerts:** Firing and Resolved Alerts, with Acknowledge, Snooze and Maintenance.
+4. **Alerts:** Firing Alerts and those Resolved in the last 7 days, with Acknowledge, Snooze and Maintenance. "Show older" adds earlier ones, 50 at a time.
 5. **Updates:** Pending Updates grouped by Update Source, with Security Updates and Reboot Required highlighted. An info button on each shows how to apply it (§6).
 6. **Settings:**
    - Alert rules, Notifications (Mention Policy, reminders, Discord channels and Operator ID), and Reports.
@@ -271,11 +281,13 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | Data | Kept |
 |---|---|
 | Raw Check Results | 30 days |
-| Hourly uptime rollups | 1 year |
-| Alerts | 1 year |
+| One-minute metrics | 8 days |
+| Hourly metrics, averages and peaks | for good (about 12 MB a year) |
+| Hourly uptime rollups | for good |
+| Alerts | for good |
 | Update snapshots | 90 days |
 | Alert messages waiting for Discord | 7 days |
-| Volume samples | 90 days |
+| Volume and Network Mount samples | every 10 minutes for 8 days, then one an hour for good |
 | Settings | indefinitely |
 
 ## 12. Default check intervals
@@ -392,7 +404,7 @@ A movie shows its runtime in place of the first line.
 
 - **Hours:** aired episodes requested × the show's typical runtime, so approximate. Unaired episodes are noted ("+4 still to air") but not counted.
 - **Size:** hours × the average GB per hour of the Operator's existing files, kept separately for movies and shows and for 1080p and 4K, and recalculated daily. With fewer than 5 files to go on, the starting figures below are used.
-- **Free space:** what is free on the disk holding the staging directory, less what unfinished torrents still need. Space on the Synology is not checked.
+- **Free space:** what is free on the disk holding the staging directory, less what unfinished torrents still need. Space on the Synology is watched (§5) but by choice doesn't affect the rating.
 - **Rating:** the 1080p size as a share of that free space. Light is under 25%, Heavy is 25% to 75%, Too big is over 75%. Both limits are configurable.
 - **Unknown runtime:** shows the episode count and "length unknown", with no size or rating.
 

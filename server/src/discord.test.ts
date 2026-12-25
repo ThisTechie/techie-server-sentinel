@@ -55,7 +55,7 @@ test('failed logins are retried with a new client, and waiting Alerts are then s
   assert.equal(discordStatus().connected, false)
   assert.ok(discordDownSince())
 
-  state.set('gluetun', { status: 'down', detail: 'Container exited', lastCheck: 0, downStreak: 3, since: 0 })
+  state.set('gluetun', { status: 'down', detail: 'Container exited', lastCheck: 0, downStreak: 3, downMs: 0, since: 0 })
   evaluate()
   await settle()
   assert.equal(posts.length, 0)
@@ -81,7 +81,7 @@ test('failed logins are retried with a new client, and waiting Alerts are then s
 
 test('a post that fails is tried again', async () => {
   postFails = true
-  state.set('gluetun', { status: 'up', detail: 'Healthy', lastCheck: 0, downStreak: 0, since: 0 })
+  state.set('gluetun', { status: 'up', detail: 'Healthy', lastCheck: 0, downStreak: 0, downMs: 0, since: 0 })
   evaluate()
   await settle()
   assert.equal(posts.length, 1)
@@ -122,7 +122,7 @@ test('a Status Board from before December 2026 is kept, not posted again', async
 test('Maintenance holds Alerts, then sends the summary before what is still Firing', async () => {
   const n = posts.length
   startMaintenance(60)
-  state.set('gluetun', { status: 'down', detail: 'Container exited', lastCheck: 0, downStreak: 3, since: 0 })
+  state.set('gluetun', { status: 'down', detail: 'Container exited', lastCheck: 0, downStreak: 3, downMs: 0, since: 0 })
   evaluate()
   mock.timers.tick(15_000)
   await settle()

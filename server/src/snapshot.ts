@@ -3,6 +3,7 @@ import { backupRunning } from './backup.ts'
 import { getSettings } from './db.ts'
 import { discordStatus } from './discord.ts'
 import { exposureState } from './exposure.ts'
+import { historyFrom } from './history.ts'
 import { containersView, hostInfo, sensorsView } from './hostinfo.ts'
 import { netdataOk } from './live.ts'
 import { maintenance } from './maintenance.ts'
@@ -39,6 +40,7 @@ export async function snapshot(): Promise<Snapshot> {
     exposures: exposureState().exposures,
     sensors: sensorsView(),
     netdataOk: netdataOk(),
+    historyFrom: historyFrom(),
     discord: discordStatus(),
   }
 }

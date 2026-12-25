@@ -394,8 +394,8 @@ tr:last-child td { border-bottom: none; }
 .btn:hover { background: var(--enamel-fill); border-color: var(--ink-faint); }
 .btn.primary { border-color: var(--data); color: var(--data); }
 .btn:disabled { opacity: 0.5; cursor: default; }
-.seg { display: inline-flex; border: 1px solid var(--enamel-strong); border-radius: 4px; overflow: hidden; }
-.seg button { border: none; background: none; padding: 4px 12px; cursor: pointer; color: var(--ink-dim); }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--enamel-strong); border-radius: 4px; overflow: hidden; }
+.seg button { border: none; background: none; white-space: nowrap; padding: 4px 12px; cursor: pointer; color: var(--ink-dim); }
 .seg button + button { border-left: 1px solid var(--enamel-strong); }
 .seg button[aria-pressed='true'] { background: var(--enamel); color: var(--ink); }
 input[type='text'], input[type='number'], input[type='time'], select {
@@ -407,7 +407,7 @@ input[type='text'], input[type='number'], input[type='time'], select {
 }
 input[type='number'] { width: 80px; }
 .toggle { display: inline-flex; align-items: center; gap: var(--s2); cursor: pointer; }
-.toggle input { accent-color: var(--data); width: 16px; height: 16px; }
+.toggle input:not([type='number']) { accent-color: var(--data); width: 16px; height: 16px; }
 
 .sev { font-weight: 700; }
 .sev.Critical { color: var(--down); }

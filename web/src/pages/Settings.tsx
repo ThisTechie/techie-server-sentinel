@@ -366,7 +366,7 @@ export default function Settings() {
               <h2>Watched services <span className="aside">Grouped as shown on Overview</span></h2>
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>Service</th><th>Group</th><th>Kind</th><th>Critical Service</th><th>Alerts</th></tr></thead>
+                  <thead><tr><th>Service</th><th>Group</th><th>Kind</th><th>Critical Service</th><th>Alerts</th><th>Alert after</th></tr></thead>
                   <tbody>
                     {snap.services.map((s) => {
                       const cfg = draft.services[s.id] ?? { group: 'host', critical: false, alerts: 'all' as const }
@@ -388,12 +388,28 @@ export default function Settings() {
                               <option value="none">None</option>
                             </select>
                           </td>
+                          <td style={{ whiteSpace: 'nowrap' }}>
+                            <input
+                              type="number"
+                              min={1}
+                              max={1440}
+                              placeholder="–"
+                              value={cfg.alertAfterMinutes ?? ''}
+                              disabled={cfg.alerts === 'none'}
+                              aria-label={`Minutes ${s.name} must be Down before its Alert`}
+                              onChange={(e) => patch({ alertAfterMinutes: e.target.value === '' ? null : Number(e.target.value) })}
+                            />{' '}
+                            min
+                          </td>
                         </tr>
                       )
                     })}
                   </tbody>
                 </table>
               </div>
+              <p className="muted">
+                "Alert after" is how long a service must be Down before its Alert. Leave it empty to use the Watched Service Down rule, now {draft.rules.find((r) => r.id === 'service_down')?.threshold ?? 3} failed checks in a row.
+              </p>
               <h3 className="section-title" style={{ fontSize: '1rem', marginTop: 16 }}>Group names</h3>
               {draft.groups.map((g, i) => (
                 <Field key={g.id} label={g.id}>
@@ -413,7 +429,7 @@ export default function Settings() {
                 const patch = (p: Partial<typeof cfg>) => set((d) => void (d.volumes[v.mount] = { ...cfg, ...p }))
                 return (
                   <fieldset key={v.mount} style={{ border: '1px solid var(--enamel)', borderRadius: 6, marginBottom: 12 }}>
-                    <legend style={{ padding: '0 6px', fontWeight: 600 }}>{v.mount} <span className="muted">({v.device})</span></legend>
+                    <legend style={{ padding: '0 6px', fontWeight: 600 }}>{v.name} <span className="muted">({v.device})</span></legend>
                     <Field label="Warning when free is below">
                       <span><Num value={cfg.warnPct} onChange={(x) => patch({ warnPct: x })} /> % or <Num value={cfg.warnGb} step={0.05} onChange={(x) => patch({ warnGb: x })} /> GB</span>
                     </Field>
@@ -429,7 +445,7 @@ export default function Settings() {
                   </fieldset>
                 )
               })}
-              <p className="muted">The Synology share is a Network Mount. Only its connection is watched, not its free space.</p>
+              <p className="muted">The Synology share is a Network Mount. While it cannot be reached, its free space is unknown, so no new Alert is raised and an open one stays.</p>
               {saveBar()}
             </>
           )}

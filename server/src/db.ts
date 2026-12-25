@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS update_snapshots (ts INTEGER NOT NULL, source TEXT NO
 CREATE TABLE IF NOT EXISTS volume_samples (mount TEXT NOT NULL, ts INTEGER NOT NULL, free_bytes INTEGER NOT NULL, total_bytes INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS volume_samples_mount_ts ON volume_samples (mount, ts);
 CREATE TABLE IF NOT EXISTS metric_minutes (ts INTEGER PRIMARY KEY, json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS metric_hours (ts INTEGER PRIMARY KEY, minutes INTEGER NOT NULL, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS media_requests (id INTEGER PRIMARY KEY, closed_at INTEGER, updated_at INTEGER NOT NULL, json TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `)
@@ -97,16 +98,22 @@ export function lastCheck(service: string): { ts: number; status: Status; detail
 
 /**
  * Where a service stood when Sentinel last ran: its last result, when that Status began, and how many
- * checks in a row were Down. As while running, Unknown neither adds to that count nor ends it.
+ * checks in a row were Down, over how long. As while running, Unknown neither adds to those nor ends them.
  */
-export function restoreCheck(service: string): { ts: number; status: Status; detail: string; since: number; downStreak: number } | null {
+export function restoreCheck(service: string): { ts: number; status: Status; detail: string; since: number; downStreak: number; downMs: number } | null {
   const last = lastCheck(service)
   if (!last) return null
   const at = (where: string, ...args: string[]) =>
     (db.prepare(`SELECT ts FROM check_results WHERE service = ? AND ${where} ORDER BY ts DESC LIMIT 1`).get(service, ...args) as { ts: number } | undefined)?.ts ?? 0
   const since = db.prepare('SELECT MIN(ts) t FROM check_results WHERE service = ? AND ts > ?').get(service, at('status <> ?', last.status)) as { t: number }
-  const down = db.prepare("SELECT COUNT(*) n FROM check_results WHERE service = ? AND ts > ? AND status = 'down'").get(service, at("status IN ('up', 'degraded')")) as { n: number }
-  return { ...last, since: since.t, downStreak: down.n }
+  const down = db
+    .prepare(
+      `SELECT COUNT(*) n, SUM(CASE WHEN before = 'down' THEN ts - beforeTs END) ms FROM
+       (SELECT ts, status, LAG(status) OVER (ORDER BY ts) before, LAG(ts) OVER (ORDER BY ts) beforeTs FROM check_results WHERE service = ? AND ts > ?)
+       WHERE status = 'down'`,
+    )
+    .get(service, at("status IN ('up', 'degraded')")) as { n: number; ms: number | null }
+  return { ...last, since: since.t, downStreak: down.n, downMs: down.ms ?? 0 }
 }
 
 const RANK: Record<Status, number> = { up: 0, unknown: 1, degraded: 2, down: 3 }
@@ -150,15 +157,22 @@ export function volumeSamples(mount: string, sinceMs: number): { ts: number; fre
     .all(mount, sinceMs) as { ts: number; free: number }[]
 }
 
+export function lastVolumeSample(mount: string): { free: number; total: number; at: number } | null {
+  return (db.prepare('SELECT free_bytes free, total_bytes total, ts at FROM volume_samples WHERE mount = ? ORDER BY ts DESC LIMIT 1').get(mount) as { free: number; total: number; at: number } | undefined) ?? null
+}
+
 // ---------- retention (see docs/spec.md §11) ----------
 
+/** Hourly metrics, hourly uptime, hourly free space and Alerts are kept for good. */
 export function prune(now = Date.now()): void {
   const day = 86_400_000
   db.prepare('DELETE FROM check_results WHERE ts < ?').run(now - 30 * day)
-  db.prepare('DELETE FROM uptime_hourly WHERE hour < ?').run(Math.floor((now - 365 * day) / 1000))
-  db.prepare('DELETE FROM alerts WHERE resolved_at IS NOT NULL AND resolved_at < ?').run(now - 365 * day)
   db.prepare('DELETE FROM update_snapshots WHERE ts < ?').run(now - 90 * day)
-  db.prepare('DELETE FROM volume_samples WHERE ts < ?').run(now - 90 * day)
+  // Down to one an hour once the Fill Forecast no longer needs them. Older ones have been done already.
+  db.prepare('DELETE FROM volume_samples WHERE ts >= ?1 AND ts < ?2 AND rowid NOT IN (SELECT MIN(rowid) FROM volume_samples WHERE ts >= ?1 AND ts < ?2 GROUP BY mount, ts / 3600000)').run(
+    Math.floor((now - 120 * day) / 3_600_000) * 3_600_000,
+    Math.floor((now - 8 * day) / 3_600_000) * 3_600_000,
+  )
   db.prepare('DELETE FROM media_requests WHERE closed_at IS NOT NULL AND closed_at < ?').run(now - 365 * day)
   db.prepare('DELETE FROM alert_outbox WHERE queued_at < ?').run(now - 7 * day)
   db.prepare('DELETE FROM subject_snoozes WHERE until < ?').run(now)

@@ -2,13 +2,13 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import http from 'node:http'
 import path from 'node:path'
-import { acknowledge, snooze, snoozeAlert, unsnooze } from './alerts.ts'
+import { acknowledge, olderAlerts, snooze, snoozeAlert, unsnooze } from './alerts.ts'
 import { BackupInputError, backupView, PeopleOnline, pauseBackups, runBackupNow, saveBackupSettings } from './backup.ts'
 import { ENV, RULE_INFO } from './config.ts'
 import { getSettings, kvGet, saveSettings } from './db.ts'
 import { discordChannels, discordGuilds, sendReport, sendTestMessage } from './discord.ts'
 import { exposureState } from './exposure.ts'
-import { history, RANGE_SECONDS } from './history.ts'
+import { history, RANGE_SECONDS, spaceHistory } from './history.ts'
 import { onSample, ring } from './live.ts'
 import { buildReport, type ReportKind } from './reports.ts'
 import { snapshot } from './snapshot.ts'
@@ -128,6 +128,7 @@ function validateSettings(s: Settings): void {
   if (s.presence !== undefined && !['media', 'all', 'off'].includes(s.presence)) bad('bot presence')
   for (const g of s.groups ?? []) if (typeof g?.id !== 'string' || typeof g.name !== 'string') bad('group')
   for (const [id, v] of Object.entries(s.services ?? {})) if (typeof v?.group !== 'string' || typeof v.critical !== 'boolean' || !['all', 'down', 'none'].includes(v.alerts)) bad(`service ${id}`)
+    else if (v.alertAfterMinutes != null && !isNum(v.alertAfterMinutes, 1, 1440)) bad('Alert after must be from 1 minute to 24 hours, or empty')
   const m = s.media
   if (m) {
     if (typeof m.approvals !== 'boolean' || typeof m.messages !== 'boolean') bad('media switches')
@@ -171,10 +172,10 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
 
   if (route === 'GET /api/state') return send(res, 200, await snapshot())
   if (route === 'GET /api/live') return liveStream(req, res)
-  if (route === 'GET /api/history') {
+  if (route === 'GET /api/history' || route === 'GET /api/space') {
     const range = url.searchParams.get('range') as HistoryRange
-    if (!(range in RANGE_SECONDS)) throw new HttpError(400, 'Unknown range')
-    return send(res, 200, history(range))
+    if (!Object.hasOwn(RANGE_SECONDS, range)) throw new HttpError(400, 'Unknown range')
+    return send(res, 200, route.endsWith('space') ? spaceHistory(range) : history(range))
   }
   if (route === 'GET /api/settings') return send(res, 200, settingsPayload())
   if (route === 'PUT /api/settings') {
@@ -184,6 +185,11 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     saveSettings(body)
     log.info('Settings saved from the Dashboard')
     return send(res, 200, settingsPayload())
+  }
+  if (route === 'GET /api/alerts/older') {
+    const [before, id] = ['before', 'id'].map((k) => Number(url.searchParams.get(k)))
+    if (!isNum(before, 0) || !Number.isInteger(id)) throw new HttpError(400, 'Invalid position')
+    return send(res, 200, olderAlerts(before, id))
   }
   if (req.method === 'POST' && (m = url.pathname.match(/^\/api\/alerts\/(\d+)\/ack$/))) {
     const a = acknowledge(Number(m[1]))

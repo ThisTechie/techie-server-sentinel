@@ -45,8 +45,11 @@ export interface Snooze {
   until: number
 }
 
+/** A Volume, or the Network Mount, whose free space is watched in the same way. */
 export interface Volume {
+  /** Where it is mounted, or `synology` for the Network Mount. */
   mount: string
+  name: string
   device: string
   sizeGb: number
   usedGb: number
@@ -56,6 +59,8 @@ export interface Volume {
   warnGb: number
   critGb: number
   fullInDays: number | null
+  /** Set while the free space is unknown: when these figures were last read. */
+  staleSince: number | null
 }
 
 /** How the Operator can apply an update by hand. Sentinel only shows these; it never runs them (ADR-0003). */
@@ -103,11 +108,14 @@ export interface HostInfo {
   bootedAt: number
 }
 
+/** A running container, or an app that runs without one. */
 export interface Container {
   name: string
+  /** Share of the whole CPU, in %. */
   cpu: number
   memMb: number
-  restarts1h: number
+  /** Null for an app, which is not a container. */
+  restarts1h: number | null
 }
 
 export interface Smart {
@@ -173,6 +181,8 @@ export interface Snapshot {
   exposures: Exposure[]
   sensors: SensorInfo[]
   netdataOk: boolean
+  /** When the oldest hourly metrics are from. */
+  historyFrom: number | null
   discord: { connected: boolean; guildName: string | null }
 }
 
@@ -183,6 +193,12 @@ export interface LiveSample {
   threads: number[]
   clocks: number[]
   psiCpu: number
+  /** Shares of the whole CPU, in %. Null while the app is not running. */
+  cpuJellyfin: number | null
+  cpuPlex: number | null
+  cpuTailscale: number | null
+  /** People watching Jellyfin. Null when it could not be read. */
+  viewers: number | null
   memUsed: number
   memCached: number
   memAvail: number
@@ -207,12 +223,20 @@ export interface LiveSample {
   load: [number, number, number]
 }
 
-export type HistoryRange = '15m' | '1h' | '6h' | '24h' | '7d'
+export type HistoryRange = '15m' | '1h' | '6h' | '24h' | '7d' | '30d' | '90d' | '1y' | 'all'
 
 /** Column-oriented history: `t` in unix seconds plus one array per series key. */
 export interface History {
   t: number[]
   series: Record<string, (number | null)[]>
+  /** Over 7 days: the highest one-minute average within each point, or the lowest where low is what matters. */
+  peaks?: Record<string, (number | null)[]>
+}
+
+/** Free space in GB. Ranges under a day show the last 24 hours. */
+export interface SpaceHistory {
+  t: number[]
+  spaces: { mount: string; name: string; free: (number | null)[]; sizeGb: number; warnGb: number; critGb: number }[]
 }
 
 export type MentionChoice = 'policy' | 'always' | 'never'
@@ -238,6 +262,8 @@ export interface ServiceSetting {
   group: string
   critical: boolean
   alerts: 'all' | 'down' | 'none'
+  /** How long it must have been Down before its Alert. Without it, the rule's number of failed checks. */
+  alertAfterMinutes?: number | null
 }
 
 export interface VolumeSetting {

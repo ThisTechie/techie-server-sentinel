@@ -1,10 +1,15 @@
 import fs from 'node:fs'
-import { getSettings, kvGet, kvSet, recordVolume, volumeSamples } from './db.ts'
-import { latest } from './live.ts'
+import { ENV } from './config.ts'
+import { getSettings, kvGet, kvSet, lastVolumeSample, recordVolume, volumeSamples } from './db.ts'
+import { latest, netdataOk } from './live.ts'
 import { chartHistory, dim } from './netdata.ts'
 import type { Smart, Volume } from './types.ts'
 
 export const VOLUMES = ['/', '/boot/efi']
+export const SYNOLOGY = 'synology'
+const synologyConfigured = () => !!(ENV.nasHost && ENV.nasMount)
+/** Everything whose free space is watched. */
+export const spaces = () => [...VOLUMES, ...(synologyConfigured() ? [SYNOLOGY] : [])]
 const GIB = 1024 ** 3
 
 function deviceOf(mount: string): string {
@@ -22,6 +27,17 @@ function space(mount: string): { free: number; used: number; total: number } | n
   const reserved = dim(latest, chart, 'reserved_for_root') ?? 0
   if (avail === null || used === null) return null
   return { free: avail * GIB, used: used * GIB, total: (avail + used + reserved) * GIB }
+}
+
+// Measured by the Synology's Service Check, which is the only thing that may touch the mount.
+let synology: { free: number; total: number; at: number } | null = null
+export function noteSynologySpace(free: number, total: number, at = Date.now()): void {
+  synology = { free, total, at }
+}
+
+/** Null when the last checks did not get an answer. */
+function synologySpace(now: number): typeof synology {
+  return synology && now - synology.at < getSettings().intervals.synologySeconds * 2000 + 30_000 ? synology : null
 }
 
 /**
@@ -50,18 +66,27 @@ export function sampleVolumes(now = Date.now()): void {
     const s = space(m)
     if (s) recordVolume(m, now, Math.round(s.free), Math.round(s.total))
   }
+  const s = synologySpace(now)
+  if (s) recordVolume(SYNOLOGY, now, s.free, s.total)
 }
 
 export function volumesView(now = Date.now()): Volume[] {
   const settings = getSettings()
   const out: Volume[] = []
-  for (const m of VOLUMES) {
-    const s = space(m)
+  for (const m of spaces()) {
+    let s: { free: number; used: number; total: number } | null
+    let staleSince: number | null = null
+    if (m === SYNOLOGY) {
+      const last = synologySpace(now) ?? synology ?? lastVolumeSample(m)
+      s = last && { ...last, used: last.total - last.free }
+      if (last && !synologySpace(now)) staleSince = last.at
+    } else s = space(m)
     if (!s) continue
     const v = settings.volumes[m]
     out.push({
       mount: m,
-      device: deviceOf(m),
+      name: m === SYNOLOGY ? 'Synology' : m,
+      device: m === SYNOLOGY ? 'Network Mount' : deviceOf(m),
       sizeGb: s.total / 1e9,
       usedGb: s.used / 1e9,
       freeGb: s.free / 1e9,
@@ -70,10 +95,23 @@ export function volumesView(now = Date.now()): Volume[] {
       warnGb: v?.warnGb ?? 0,
       critGb: v?.critGb ?? 0,
       fullInDays: fillForecast(volumeSamples(m, now - 7 * 86_400_000)),
+      staleSince,
     })
   }
   return out
 }
+
+/** Everything whose free space is watched. Null for each one it cannot be read for now. */
+export function spaceNow(now = Date.now()): { mount: string; volume: Volume | null }[] {
+  const view = volumesView(now)
+  return spaces().map((mount) => {
+    const v = view.find((x) => x.mount === mount)
+    return { mount, volume: v && !v.staleSince && (mount === SYNOLOGY || netdataOk()) ? v : null }
+  })
+}
+
+/** "4.80 TB", or "42.3 GB". */
+export const fmtSize = (gb: number) => (gb >= 1000 ? `${(gb / 1000).toFixed(2)} TB` : `${gb.toFixed(1)} GB`)
 
 // ---------- drive health, from Netdata's NVMe collector (smartctl needs root) ----------
 

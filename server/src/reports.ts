@@ -3,7 +3,7 @@ import { RULES } from './config.ts'
 import { getSettings, kvGet, kvSet, uptimePct } from './db.ts'
 import { peaks } from './history.ts'
 import { shownServices } from './services.ts'
-import { volumesView } from './storage.ts'
+import { fmtSize, volumesView } from './storage.ts'
 import { rebootRequiredSince, updatesView } from './updates.ts'
 import { fmtDuration } from './util.ts'
 
@@ -75,7 +75,7 @@ export function buildReport(kind: ReportKind, now = Date.now()): Report {
     sections.push({
       name: 'Storage',
       lines: volumesView(now).map(
-        (v) => `${v.mount}: ${v.freeGb.toFixed(1)} GB free of ${v.sizeGb.toFixed(0)} GB${v.fullInDays !== null ? `, full in ~${v.fullInDays.toFixed(0)} days` : ''}`,
+        (v) => `${v.name}: ${fmtSize(v.freeGb)} free of ${v.sizeGb >= 1000 ? fmtSize(v.sizeGb) : `${v.sizeGb.toFixed(0)} GB`}${v.staleSince ? ` ${fmtDuration(now - v.staleSince)} ago, not readable now` : ''}${v.fullInDays !== null ? `, full in ~${v.fullInDays.toFixed(0)} days` : ''}`,
       ),
     })
   }

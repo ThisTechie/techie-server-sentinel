@@ -13,6 +13,7 @@ export interface SeriesDef {
   color: string
   fill?: boolean
   dash?: number[]
+  width?: number
 }
 
 interface ChartProps {
@@ -32,6 +33,8 @@ const AXIS = { stroke: '#8e9a92', grid: { stroke: '#18211d', width: 1 }, ticks: 
 export function Chart({ data, series, height = 160, unit = '', yRange, axes = true, thresholds = [], version, tight }: ChartProps) {
   const host = useRef<HTMLDivElement>(null)
   const plot = useRef<uPlot | null>(null)
+  // Read when drawing, as they can arrive after the chart is made.
+  const limits = useRef(thresholds)
 
   useEffect(() => {
     const el = host.current!
@@ -53,7 +56,7 @@ export function Chart({ data, series, height = 160, unit = '', yRange, axes = tr
         ...series.map((sd) => ({
           label: sd.label,
           stroke: sd.color,
-          width: 1.5,
+          width: sd.width ?? 1.5,
           dash: sd.dash,
           fill: sd.fill ? sd.color + '22' : undefined,
           points: { show: false },
@@ -63,7 +66,7 @@ export function Chart({ data, series, height = 160, unit = '', yRange, axes = tr
         draw: [
           (u: uPlot) => {
             const ctx = u.ctx
-            for (const th of thresholds) {
+            for (const th of limits.current) {
               const y = u.valToPos(th.value, 'y', true)
               if (y < u.bbox.top || y > u.bbox.top + u.bbox.height) continue
               ctx.save()
@@ -90,6 +93,10 @@ export function Chart({ data, series, height = 160, unit = '', yRange, axes = tr
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [series.length, height, axes, unit])
+
+  useEffect(() => {
+    limits.current = thresholds
+  })
 
   useEffect(() => {
     plot.current?.setData(data as uPlot.AlignedData)

@@ -17,7 +17,7 @@ const MIN = 60_000
 let clock = 0
 let sent: string[] = []
 onAlertEvent((e) => enqueue(e, clock))
-const set = (id: string, status: Status, downStreak = status === 'down' ? 3 : 0) => state.set(id, { status, detail: `is ${status}`, lastCheck: clock, downStreak, since: clock })
+const set = (id: string, status: Status, downStreak = status === 'down' ? 3 : 0) => state.set(id, { status, detail: `is ${status}`, lastCheck: clock, downStreak, downMs: 0, since: clock })
 const at = (ms: number) => evaluate((clock += ms))
 const deliver = () => flush(async (d) => (sent.push(`${d.type} ${d.alert.subject_key}`), 'ok'))
 
