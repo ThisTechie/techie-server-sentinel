@@ -61,7 +61,7 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 | Cooling | CPU fan rpm and duty % |
 | Disk | Throughput, IOPS, utilisation, and latency per device. SMART data comes from Netdata's nvme collector, refreshed hourly: health, wear %, media errors, power-on hours and unsafe shutdowns. |
 | Network | Throughput and errors per interface: LAN, `tailscale0`, and the gluetun tunnel |
-| Media playback | CPU used by Jellyfin, Plex and Tailscale as a share of the whole CPU, and how many people are watching Jellyfin. From the kernel's count for each systemd unit, which covers every process it starts, such as ffmpeg. Playback is not told apart from other work such as library scans. Reading from the Synology is done by the kernel for no app in particular, and graphics chip work is not measured. |
+| Media playback | CPU used by Jellyfin, Plex and Tailscale as a share of the whole CPU, and how many people are watching Jellyfin (recorded, but not charted). From the kernel's count for each systemd unit, which covers every process it starts, such as ffmpeg. Playback is not told apart from other work such as library scans. Reading from the Synology is done by the kernel for no app in particular, and graphics chip work is not measured. |
 | Apps and containers | CPU as a share of the whole, memory without file cache, and restarts per container; CPU and memory for Jellyfin and Plex |
 | Host | Uptime, last boot time, kernel version |
 
