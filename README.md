@@ -1,6 +1,6 @@
 # Techie Server Sentinel
 
-Watches a home server (the Host): hardware, temperatures, Watched Services, storage, updates and Tailscale Funnel exposure. It reports through a Dashboard (tailnet only) and its own Discord bot. It also follows media Requests from Seerr to Jellyfin. It only observes, with two exceptions: the Operator can approve or deny Seerr Requests (ADR-0006) and schedule Backups (ADR-0007) through it.
+Watches a home server (the Host): hardware, temperatures, Watched Services, storage, updates and Tailscale Funnel exposure. It reports through a Dashboard (tailnet only) and its own Discord bot. It also follows media Requests from Seerr to Jellyfin. It only observes, with three exceptions: through it the Operator can approve or deny Seerr Requests (ADR-0006), schedule Backups (ADR-0007) and wake their PC (ADR-0009).
 
 - Design: [docs/spec.md](docs/spec.md), language: [CONTEXT.md](CONTEXT.md), decisions: [docs/adr/](docs/adr/)
 - Dashboard: https://your-host.your-tailnet.ts.net:8445 (set by SENTINEL_TAILNET_NAME)
@@ -76,6 +76,16 @@ Overview shows whether anyone is watching Jellyfin or playing on an AMP server, 
 2. Put its name and password in `.env` as `AMP_USER` and `AMP_PASSWORD`, then restart Sentinel.
 
 Without the account, only Minecraft servers are counted. A few AMP games don't report players at all.
+
+## Home PC
+
+Sentinel can show whether a PC on the home network is awake, and wake it with Wake on LAN from the top bar, the Status Board or `/wake`.
+
+1. Turn on Wake on LAN in the PC's network adapter settings and, to wake it from shutdown, in its BIOS.
+2. Sign the PC in to the Host's tailnet. Check that it shows as online there before anyone signs in to Windows; if not, turn on "Run unattended" in Tailscale on the PC.
+3. Set `SENTINEL_HOME_PC_NAME`, `SENTINEL_HOME_PC_MAC` and `SENTINEL_LAN_IF` in `.env`, then restart Sentinel.
+
+Wake on LAN does not cross routers, so the Host must be on the same network as the PC.
 
 ## Development
 

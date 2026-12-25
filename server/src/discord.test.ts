@@ -7,6 +7,11 @@ import { ChannelType, Client, Events } from 'discord.js'
 
 process.env.SENTINEL_DB = path.join(os.tmpdir(), `sentinel-discord-test-${process.pid}.sqlite3`)
 process.env.DISCORD_TOKEN = 'not-a-real-token'
+process.env.SENTINEL_HOME_PC_NAME = 'MY-PC'
+process.env.SENTINEL_HOME_PC_MAC = '00:11:22:33:44:55'
+// So that no test can send a packet or read the real tailnet.
+process.env.SENTINEL_LAN_IF = 'none'
+process.env.PATH = ''
 const { getSettings, kvGet, kvSet, saveSettings } = await import('./db.ts')
 const { evaluate, openAlerts } = await import('./alerts.ts')
 const { state } = await import('./services.ts')
@@ -24,6 +29,7 @@ let logins = 0
 let failures = 2
 const clients: Client[] = []
 const posts: { content?: string; components?: { components: { data: { custom_id?: string } }[] }[]; nonce?: string; embeds: { data: { title?: string; description?: string } }[] }[] = []
+const edits: typeof posts = []
 let postFails = false
 mock.method(Client.prototype, 'destroy', async () => {})
 mock.method(Client.prototype, 'login', async function (this: Client) {
@@ -38,7 +44,7 @@ mock.method(Client.prototype, 'login', async function (this: Client) {
       posts.push(m)
       return { id: String(posts.length) }
     },
-    messages: { edit: async () => {} },
+    messages: { edit: async (_: string, m: (typeof posts)[number]) => void edits.push(m) },
   }
   this.channels.fetch = (async () => channel) as never
   this.emit(Events.ClientReady, this as Client<true>)
@@ -138,4 +144,28 @@ test('Maintenance holds Alerts, then sends the summary before what is still Firi
 test('every Alert Rule can be found for /snooze', () => {
   assert.equal(ruleChoices('').length, 25)
   for (const r of RULES) assert.ok(ruleChoices(r.name).some((c) => c.value === r.id), r.id)
+})
+
+test('the Status Board button asks the Operator first, then wakes the PC', async () => {
+  const button = () => edits.at(-1)!.components![0].components[0].data as { custom_id?: string; label?: string }
+  assert.equal(button().custom_id, 'pc:ask')
+  assert.equal(button().label, 'Wake MY-PC')
+  const press = async (customId: string, user = '22222') => {
+    const said: { content?: string; components?: { components: { data: { custom_id?: string } }[] }[] }[] = []
+    const say = async (m: (typeof said)[number]) => void said.push(m)
+    clients.at(-1)!.emit(Events.InteractionCreate, { customId, user: { id: user }, isAutocomplete: () => false, isChatInputCommand: () => false, isButton: () => true, isModalSubmit: () => false, isRepliable: () => true, reply: say, update: say, editReply: say, deferUpdate: async () => {} } as never)
+    await settle()
+    return said
+  }
+  assert.match((await press('pc:wake', '33333'))[0].content!, /Only the Operator/)
+  const asked = await press('pc:ask')
+  assert.equal(asked[0].content, 'Wake MY-PC?')
+  assert.deepEqual(asked[0].components![0].components.map((c) => c.data.custom_id), ['pc:wake', 'pc:cancel'])
+  assert.equal((await press('pc:cancel'))[0].content, 'Cancelled.')
+  const woken = await press('pc:wake')
+  for (let i = 0; i < 50 && woken.length < 2; i++) await settle()
+  assert.equal(woken[0].content, 'Waking MY-PC…')
+  assert.match(woken[1].content!, /could not be sent: none has no IPv4 address/)
+  await settle()
+  assert.equal(button().label, 'Wake MY-PC')
 })
