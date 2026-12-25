@@ -297,7 +297,7 @@ All intervals are configurable in Settings. Saving Settings is refused if they w
 
 - **ThisTechie AI `/healthz`** (ADR-0005): a loopback-only JSON endpoint on that bot's existing dashboard server (`127.0.0.1:8787`), returning at least whether the bot is running and any open Outage. This is a change in `~/projects/thistechie-ai`.
 - **Techie Downloader `/healthz`**: a loopback-only JSON endpoint (`127.0.0.1:8447`) returning `status`, `problems` and `yt_dlp`. It lives in `~/projects/techie-downloader`.
-- **Host setup** (no sudo): the systemd user unit in `deploy/`, and `tailscale serve --https=8445` pointing at Sentinel's Unix socket. See the README.
+- **Host setup** (sudo only for `tailscale serve`, ADR-0008): the systemd user unit in `deploy/`, and `tailscale serve --https=8445` pointing at Sentinel's Unix socket. See the README.
 
 ## 14. Open questions
 

@@ -150,16 +150,26 @@ interface Repo {
   token?: string
 }
 
+/** One lost connection should not hide an update until the next day's check. */
+export async function twice<T>(f: () => Promise<T>, waitMs = 2000): Promise<T> {
+  try {
+    return await f()
+  } catch {
+    await new Promise((r) => setTimeout(r, waitMs))
+    return f()
+  }
+}
+
 /** Asks a registry, signing in anonymously when it wants a token. */
 async function registryGet(r: Repo, path: string, method = 'GET'): Promise<Response> {
   const url = path.startsWith('https://') ? path : `https://${r.registry}/v2/${r.repo}/${path}`
-  const ask = () => fetchWithTimeout(url, { method, headers: { Accept: MANIFEST_TYPES, ...(r.token ? { Authorization: `Bearer ${r.token}` } : {}) } }, 15_000)
+  const ask = () => twice(() => fetchWithTimeout(url, { method, headers: { Accept: MANIFEST_TYPES, ...(r.token ? { Authorization: `Bearer ${r.token}` } : {}) } }, 15_000))
   let res = await ask()
   if (res.status === 401 && !r.token) {
     const params = Object.fromEntries([...(res.headers.get('www-authenticate') ?? '').matchAll(/(\w+)="([^"]*)"/g)].map((m) => [m[1], m[2]]))
     if (!params.realm) throw new Error(`${r.registry}: no auth realm`)
     const q = new URLSearchParams({ service: params.service ?? '', scope: params.scope ?? `repository:${r.repo}:pull` })
-    const tok = await fetchJson<{ token?: string; access_token?: string }>(`${params.realm}?${q}`, {}, 10_000)
+    const tok = await twice(() => fetchJson<{ token?: string; access_token?: string }>(`${params.realm}?${q}`, {}, 10_000))
     r.token = tok.token ?? tok.access_token
     res = await ask()
   }

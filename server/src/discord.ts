@@ -216,11 +216,11 @@ async function updateStatusBoard(): Promise<void> {
     const id = getSettings().discord.statusChannelId
     // Until December 2026 only the message was kept, under its channel.
     const old = id ? kvGet<string>(`discord.statusMessage.${id}`) : null
-    const ref = kvGet<BoardRef>(STATUS_KEY) ?? (old ? { channelId: id, messageId: old } : null)
-    await syncBoard(id, ref, boardPort('Status Board', statusEmbed()), (r) => {
-      kvSet(STATUS_KEY, r)
-      if (old) db.prepare('DELETE FROM kv WHERE key = ?').run(`discord.statusMessage.${id}`)
-    })
+    if (old) {
+      if (!kvGet<BoardRef>(STATUS_KEY)) kvSet(STATUS_KEY, { channelId: id, messageId: old })
+      db.prepare('DELETE FROM kv WHERE key = ?').run(`discord.statusMessage.${id}`)
+    }
+    await syncBoard(id, kvGet<BoardRef>(STATUS_KEY), boardPort('Status Board', statusEmbed()), (r) => kvSet(STATUS_KEY, r))
   } finally {
     updatingStatus = false
   }

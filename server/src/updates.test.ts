@@ -4,7 +4,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 
 process.env.SENTINEL_DB = path.join(os.tmpdir(), `sentinel-updates-test-${process.pid}.sqlite3`)
-const { firstMarked, newerTags, noteSecurity, parseRef } = await import('./updates.ts')
+const { firstMarked, newerTags, noteSecurity, parseRef, twice } = await import('./updates.ts')
 const { howToAll, howToFor } = await import('./howto.ts')
 const { addMediaErrors, recentMediaErrors } = await import('./storage.ts')
 const { buildReport, dueReports, markSent } = await import('./reports.ts')
@@ -17,6 +17,13 @@ test('newer image tags have the same shape, and the highest comes first', () => 
   assert.deepEqual(newerTags('v3', ['v2', 'v3', 'v4', 'v3.1']), ['v4'])
   assert.deepEqual(newerTags('4.0.1.2-ls300', ['4.0.1.2-ls301', '4.0.1.3', '4x0y1z2-ls400']), ['4.0.1.2-ls301'])
   assert.deepEqual(newerTags('latest', tags), [])
+})
+
+test('a lost connection is tried once more', async () => {
+  let n = 0
+  assert.equal(await twice(async () => { if (++n < 2) throw new Error('timeout'); return n }, 1), 2)
+  await assert.rejects(twice(async () => { n++; throw new Error('timeout') }, 1))
+  assert.equal(n, 4)
 })
 
 test('image names are read the way Docker reads them', () => {

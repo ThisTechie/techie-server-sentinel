@@ -9,5 +9,6 @@ Alternatives rejected: a shared secret between `tailscale serve` and Sentinel (i
 Consequences:
 
 - Over a socket, `tailscale serve` sends `Host: localhost` and puts the requested address in `X-Forwarded-Host`, so Sentinel checks that instead. It is trusted for the same reason as the login header.
+- Tailscale lets only root publish a socket, so installing Sentinel needs sudo once. While a socket is published, every other `tailscale serve` or `tailscale funnel` change on the Host needs sudo as well. Sentinel itself still needs none (ADR-0003).
 - Processes of the Operator's own user can still connect. They could already read `.env` and the database.
 - Development (`SENTINEL_DEV=1`) still uses `127.0.0.1`, with no login.

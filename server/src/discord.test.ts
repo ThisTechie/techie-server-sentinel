@@ -7,7 +7,7 @@ import { ChannelType, Client, Events } from 'discord.js'
 
 process.env.SENTINEL_DB = path.join(os.tmpdir(), `sentinel-discord-test-${process.pid}.sqlite3`)
 process.env.DISCORD_TOKEN = 'not-a-real-token'
-const { getSettings, saveSettings } = await import('./db.ts')
+const { getSettings, kvGet, kvSet, saveSettings } = await import('./db.ts')
 const { evaluate, openAlerts } = await import('./alerts.ts')
 const { state } = await import('./services.ts')
 const { endMaintenance, pendingSummary, startMaintenance } = await import('./maintenance.ts')
@@ -104,6 +104,19 @@ test('a session Discord ends for good is replaced', async () => {
   // The replaced client no longer counts.
   clients.at(-2)!.emit(Events.ShardDisconnect, { code: 4004, reason: '', wasClean: true } as never, 0)
   assert.equal(discordStatus().connected, true)
+})
+
+test('a Status Board from before December 2026 is kept, not posted again', async () => {
+  const n = posts.length
+  kvSet('discord.statusMessage.11111', '777')
+  const s = structuredClone(getSettings())
+  s.discord.statusChannelId = '11111'
+  saveSettings(s)
+  mock.timers.tick(60_000)
+  await settle()
+  assert.deepEqual(kvGet('discord.statusBoard'), { channelId: '11111', messageId: '777' })
+  assert.equal(kvGet('discord.statusMessage.11111'), null)
+  assert.equal(posts.length, n)
 })
 
 test('Maintenance holds Alerts, then sends the summary before what is still Firing', async () => {
