@@ -90,6 +90,7 @@ test('a paired phone sees what its app shows, and no more', async () => {
   assert.ok(body.state.services.length)
   assert.deepEqual(Object.keys(body.state.services[0]).sort(), ['detail', 'id', 'lastCheck', 'name', 'status', 'uptime30d'])
   assert.equal(body.state.recent.series.cpu.length, 90)
+  assert.equal((await ask(request({ do: 'recent' }))).body.series.cpu.length, 90)
   assert.ok(remoteView().phones[0].lastUsedAt)
 })
 

@@ -14,6 +14,7 @@ import { exposureState } from './exposure.ts'
 import { history, RANGE_SECONDS, spaceHistory } from './history.ts'
 import { onSample, ring } from './live.ts'
 import { buildReport, type ReportKind } from './reports.ts'
+import { recentView } from './recent.ts'
 import { snapshot } from './snapshot.ts'
 import { endMaintenance, MAX_MINUTES, startMaintenance } from './maintenance.ts'
 import { DecisionError, decide, mediaConfigured, mediaView, NeedsConfirmation, PROFILES, requestersView } from './media.ts'
@@ -180,6 +181,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   let m: RegExpMatchArray | null
 
   if (route === 'GET /api/state') return send(res, 200, await snapshot())
+  if (route === 'GET /api/recent') return send(res, 200, recentView())
   if (route === 'GET /api/live') return liveStream(req, res)
   if (route === 'GET /api/history' || route === 'GET /api/space') {
     const range = url.searchParams.get('range') as HistoryRange

@@ -18,13 +18,17 @@ export function recentFrom(samples: LiveSample[], nowSec: number, memTotal: numb
     const v = of.map((s) => s[key]).filter((x) => x !== null)
     return v.length ? Math.round((10 * v.reduce((a, b) => a + b, 0)) / v.length) / 10 : null
   }
-  const s = samples.at(-1)
+  const latest = samples.at(-1)
+  const s = latest && nowSec - latest.t <= FRESH ? latest : null
+  // The newest step is still filling up, so it says what is so this second.
+  const point = (of: LiveSample[], i: number, k: (typeof KEYS)[number]) => mean(s && i === POINTS - 1 ? [s] : of, k)
   return {
     step: STEP,
     until: (last + 1) * STEP,
+    at: nowSec,
     memTotal: Math.round(memTotal * 10) / 10,
-    series: Object.fromEntries(KEYS.map((k) => [k, steps.map((of) => mean(of, k))])) as Recent['series'],
-    now: s && nowSec - s.t <= FRESH ? { load: s.load, clock: Math.round(s.clocks.reduce((a, b) => a + b, 0) / s.clocks.length), fanRpm: s.fanRpm, fanPwm: s.fanPwm && Math.round(s.fanPwm) } : null,
+    series: Object.fromEntries(KEYS.map((k) => [k, steps.map((of, i) => point(of, i, k))])) as Recent['series'],
+    now: s ? { load: s.load, clock: Math.round(s.clocks.reduce((a, b) => a + b, 0) / s.clocks.length), fanRpm: s.fanRpm, fanPwm: s.fanPwm && Math.round(s.fanPwm) } : null,
   }
 }
 

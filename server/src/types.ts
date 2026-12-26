@@ -256,10 +256,12 @@ export interface LiveSample {
 
 /** The last 15 minutes of the main metrics, for the app. */
 export interface Recent {
-  /** Seconds that each point is the average of. */
+  /** Seconds that each point is the average of. The newest is the latest sample instead. */
   step: number
   /** When the last step ends, in unix seconds. */
   until: number
+  /** When this was read, in unix seconds. */
+  at: number
   /** GiB. */
   memTotal: number
   /** Oldest first, and null where nothing was read. */

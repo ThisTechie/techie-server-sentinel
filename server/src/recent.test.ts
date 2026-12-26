@@ -18,17 +18,24 @@ test('samples are averaged over 10 seconds, oldest first, with gaps left as gaps
   for (const s of Object.values(r.series)) assert.equal(s.length, 90)
   assert.equal(r.series.cpu[0], 50, 'the sample before the window is left out')
   assert.deepEqual(r.series.cpu.slice(-3), [null, 15.5, 7])
+  assert.equal(r.at, now)
   assert.equal(r.series.tPkg.at(-1), null)
   assert.equal(r.series.memUsed.at(-1), 12.3)
   assert.equal(r.memTotal, 31.3)
   assert.deepEqual(r.now, { load: [1, 2, 3], clock: 2000, fanRpm: 1180, fanPwm: 41 })
 })
 
+test('the newest point is the latest sample, so that it moves every second', () => {
+  const r = recentFrom([at(1_800_000_001, 90), at(1_800_000_002, 10)], 1_800_000_003, 32)
+  assert.equal(r.series.cpu.at(-1), 10)
+  assert.equal(recentFrom([at(1_800_000_001, 90), at(1_800_000_002, 10)], 1_800_000_011, 32).series.cpu.at(-2), 50)
+})
+
 test('an average does not change as time passes', () => {
   const samples = Array.from({ length: 60 }, (_, i) => at(1_800_000_000 + i, i))
   const a = recentFrom(samples, 1_800_000_059, 32).series.cpu
   // Two steps later, the same averages are two places further back.
-  assert.deepEqual(recentFrom(samples, 1_800_000_073, 32).series.cpu.slice(-8, -2), a.slice(-6))
+  assert.deepEqual(recentFrom(samples, 1_800_000_073, 32).series.cpu.slice(-8, -3), a.slice(-6, -1))
 })
 
 test('nothing is claimed about now when Netdata has stopped answering', () => {

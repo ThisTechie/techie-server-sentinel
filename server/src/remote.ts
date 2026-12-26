@@ -52,6 +52,8 @@ const whole = (v: unknown): v is number => Number.isSafeInteger(v) && (v as numb
 /** Everything a phone can do, and what has to have signed it. */
 const ACTIONS: Record<string, { needs: Strength; run(w: Wish): Answer | Promise<Answer> }> = {
   view: { needs: 'daily', run: async () => ({ status: 200, body: await view() }) },
+  // The charts alone, which the app asks for much more often than the rest.
+  recent: { needs: 'daily', run: () => ({ status: 200, body: recentView() }) },
   acknowledge: { needs: 'daily', run: (w) => (whole(w.alert) && acknowledge(w.alert) ? ok : no(404, 'No such Alert')) },
   snooze: {
     needs: 'daily',
@@ -124,7 +126,7 @@ export async function answer(raw: Buffer, now = Date.now()): Promise<string | nu
   if (!action) return reply(no(404, 'Sentinel does not know how to do that. It may need an update.'))
   if (action.needs === 'confirmed' && r.strength !== 'confirmed') return reply(no(403, "Confirm this with the phone's screen lock"))
   db.prepare('UPDATE remote_phones SET last_used_at = ? WHERE id = ?').run(now, phone.id)
-  if (w.do !== 'view') log.info(`${phone.name}, through the Gate: ${w.do}`)
+  if (w.do !== 'view' && w.do !== 'recent') log.info(`${phone.name}, through the Gate: ${w.do}`)
   try {
     return reply(await action.run(w))
   } catch (e) {
