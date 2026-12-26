@@ -203,6 +203,20 @@ _Avoid_: Down (a Watched Service's Status), offline
 One confirmed attempt by the Operator to bring the Home PC to Awake. It succeeds when the Home PC goes from not Awake to Awake, and otherwise ends without a result after a set time. If the Home PC already looked Awake, the result cannot be known. Only one can be in progress, wherever it was started.
 _Avoid_: Boot, start, power on, ping
 
+### Phones
+
+**Phone**:
+An Android device on which the Operator has turned Alerts on in Sentinel's app. It gets every Alert, even when it is not on the tailnet.
+_Avoid_: Device, client, subscriber
+
+**Gate**:
+The only part of Sentinel that the internet can reach: a separate, powerless program that passes on what a Paired Phone has signed. It is a Public Exposure, and needs approving like one.
+_Avoid_: Proxy, gatekeeper, public API
+
+**Paired Phone**:
+An Android device that may use Sentinel through the Gate, known by its public keys. Being paired and getting Alerts are separate: a device can be either, or both.
+_Avoid_: Trusted device, registered phone
+
 ### ThisTechie AI
 
 **ThisTechie AI**:

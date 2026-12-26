@@ -153,7 +153,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 
 **Maintenance.** For planned work, the Operator starts Maintenance on the Alerts page or with `/maintenance`, for 5 minutes to 24 hours.
 - Alerts are still raised, resolved and recorded, but their Discord messages are held and no reminders are sent.
-- *gluetun IP leak*, *Unapproved Public Exposure* and *Drive health* are never held.
+- *gluetun IP leak*, *Unapproved Public Exposure*, *Phone paired* and *Drive health* are never held.
 - When it ends, one message lists what came and went and what is still Firing. Alerts still Firing are then sent as usual.
 - The Status Board and the Media Board say that work is under way, and until when.
 - It survives a restart of Sentinel. The dead-man's switch is not affected, so it still reports if the Host is off for longer than its grace time.
@@ -190,6 +190,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | Reboot Required | for more than 3 days since the first package that needed it | Warning | — |
 | Firmware update available | any | Info | — |
 | Unapproved Public Exposure | Funnel publishes something not approved | Critical | immediate |
+| Phone paired | a phone was paired in the last 10 min (§20) | Warning | immediate |
 | Netdata unreachable | no metrics | Critical | 2 min |
 
 **ThisTechie AI exception.** By default, ThisTechie AI raises Alerts only when it is Down. Its Degraded state (an Outage) shows on the Dashboard only, because the bot already reports Outages itself.
@@ -257,6 +258,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 5. **Updates:** Pending Updates grouped by Update Source, with Security Updates and Reboot Required highlighted. An info button on each shows how to apply it (§6).
 6. **Settings:**
    - Alert rules, Notifications (Mention Policy, reminders, Discord channels and Operator ID), and Reports.
+   - Phones that are sent Alerts (§19), with a test and Remove.
    - Watched services and groups, Storage thresholds, and Approved Exposures.
    - Sensor names and visibility, and check intervals.
    - A read-only Access and secrets section.
@@ -288,6 +290,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | Alerts | for good |
 | Update snapshots | 90 days |
 | Alert messages waiting for Discord | 7 days |
+| Alert messages waiting for a phone | 1 day |
 | Volume and Network Mount samples | every 10 minutes for 8 days, then one an hour for good |
 | Settings | indefinitely |
 
@@ -495,3 +498,46 @@ Measured in December 2026: Tailscale showed the PC as offline within 10 s of a s
 3. The result is shown where it was asked for, and in the top bar: for a minute if it worked, and for 10 minutes if it did not, or until the PC is Awake after all. It is also logged, but not in Reports.
 
 If the PC already looked Awake, the packets are sent and the message says that the effect cannot be known. Only one Wake runs at a time, and a restart of Sentinel ends it.
+
+## 19. Phones
+
+Optional. The Operator's Android app reads and acts through the Dashboard's API over the tailnet, or through the Gate (§20). Alerts are sent to it through Firebase Cloud Messaging, so that they arrive without the tailnet (ADR-0010). Without both Firebase files in `.env`, this is off.
+
+- **Adding a phone.** The app registers over the tailnet with an ID, a name, its Firebase address and a key it made. Up to 5 phones. The API never returns the address or the key.
+- **What is sent.** Every Alert event: fired, escalated, reminder, acknowledged and resolved. The first three are urgent. The content is encrypted with AES-256-GCM and bound to the phone's ID.
+- **Waiting.** Messages wait in the database, in a queue apart from Discord's, for up to a day. One may be sent twice rather than lost, and the app ignores an ID it has seen.
+- **Maintenance** holds them as it does Discord's. Afterwards, what is still Firing is sent. Phones get no summary, so Alerts that came and went are left out.
+- **Removing.** In Settings, Phones, or in the app. A phone that Firebase no longer knows is removed by itself.
+- The Mention Policy is for Discord only. The app has its own choices for what buzzes.
+
+## 20. The Gate
+
+Optional. Lets a Paired Phone use Sentinel without the tailnet (ADR-0011). Without `SENTINEL_GATE_DIR`, this is off.
+
+```
+phone ── Funnel :443/phone ── Gate (own user, no network) ── Unix socket ── Sentinel
+```
+
+- **Pairing.** Over the tailnet only. The app sends two P-256 public keys, *daily* and *confirmed*, and a key for the answers. Up to 5 phones. It raises the *Phone paired* Alert.
+- **A request** is `1 <phone> <strength> <signature>`, a line break, and JSON with `do`, `nonce`, `at` and what the action needs. The signature covers the phone, the strength and the JSON. At most 2 KB.
+- **The Gate** checks the signature against the public keys Sentinel gives it, and passes the request on. Anything else gets the same empty 404.
+- **Sentinel** checks the signature again. A request works once, which is remembered across restarts, and only within 90 s of its time. The answer is encrypted with AES-256-GCM and bound to that one request.
+
+| Action | Signed with |
+|---|---|
+| `view`, `acknowledge`, `snooze` | either key |
+| `wake`, `decide`, `maintenance` | *confirmed*, which the phone releases only after its screen lock |
+
+- `view` gives what the app shows and no more. Pending updates are only counted, so that nobody learns which security updates are missing.
+- **Closing it.** Turning off Funnel for `/phone`, or stopping the Gate's socket, leaves the Dashboard and Alerts as they are.
+- **Removing a phone**, in Settings, Phones, or in the app, takes effect at once.
+
+## 21. App updates
+
+Sentinel hands new versions of the Android app to the Operator's phones.
+
+- **Publishing.** `tools/publish.ps1` in the app's repository copies the APK and `app.json` (version, SHA-256, notes) to `data/app/` over SSH. `app.json` goes last, so a version is on offer only when it is all there.
+- **Noticing.** The state the app reads names the version on offer, also through the Gate. The app compares it with its own.
+- **Downloading** is over the tailnet only. The Gate does not carry it.
+- **Trust.** The app checks the SHA-256, the package name and the version. Android refuses an APK that is not signed with the key of the app it replaces, so somebody who took over the Host could hold updates back but not forge one.
+- Sentinel cannot install anything. Android asks on the phone.

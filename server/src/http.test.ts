@@ -11,6 +11,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sentinel-http-test-'))
 const socket = path.join(dir, 'dashboard.sock')
 process.env.SENTINEL_DB = path.join(dir, 'db.sqlite3')
 process.env.SENTINEL_SOCKET = socket
+process.env.SENTINEL_APP_DIR = path.join(dir, 'app')
+process.env.SENTINEL_WEB_DIST = path.join(dir, 'web')
 process.env.SENTINEL_OPERATOR_LOGIN = 'op@example.com'
 process.env.SENTINEL_TAILNET_NAME = 'host.example.ts.net'
 delete process.env.SENTINEL_DEV
@@ -56,6 +58,13 @@ test('only the Operator, at the Dashboard address, gets in', async () => {
   assert.equal(fs.statSync(socket).mode & 0o777, 0o600)
 })
 
+test('an address that cannot be read is answered, and only the Operator learns why', async () => {
+  for (const url of ['//', '//[', 'http://x:99999/']) {
+    assert.equal((await ask('GET', url, VIA)).status, 400)
+    assert.equal((await ask('GET', url, { ...VIA, 'tailscale-user-login': 'other@example.com' })).status, 403)
+  }
+})
+
 test('changes are accepted only from the Dashboard itself', async () => {
   const body = { rule: 'cpu_temp', hours: 1 }
   assert.equal((await ask('POST', '/api/snoozes', { ...VIA, origin: 'https://host.example.ts.net:8445' }, body)).status, 200)
@@ -99,4 +108,56 @@ test('the exposure list recognises the socket as Sentinel', () => {
   const p = parseServeStatus(st, ['8445/'], 8445)
   assert.equal(p.selfExposed, true)
   assert.deepEqual(p.exposures, [{ address: '8445/', serves: 'Sentinel', approved: false }])
+})
+
+test('a new version of the app is offered once it is all there, and only to the Operator', async () => {
+  const offered = async () => (await ask('GET', '/api/state', VIA)).body.app
+  const put = (o: object) => fs.writeFileSync(path.join(dir, 'app', 'app.json'), JSON.stringify(o))
+  const good = { versionCode: 32, versionName: '0.1.1', sha256: 'a'.repeat(64), notes: 'Better' }
+  assert.equal(await offered(), null)
+  assert.equal((await ask('GET', '/api/app/apk', VIA)).status, 404)
+  fs.mkdirSync(path.join(dir, 'app'))
+  put(good)
+  assert.equal(await offered(), null)
+  // JSON, only because that is what ask() reads.
+  fs.writeFileSync(path.join(dir, 'app', 'techie-msa-32.apk'), '"apk"')
+  assert.deepEqual(await offered(), { ...good, size: 5 })
+  assert.deepEqual(await ask('GET', '/api/app/apk', VIA), { status: 200, body: 'apk' })
+  assert.equal((await ask('GET', '/api/app/apk', { ...VIA, 'tailscale-user-login': 'other@example.com' })).status, 403)
+  for (const bad of [{ versionCode: '../../x' }, { versionCode: 0 }, { versionName: '<b>' }, { sha256: 'x' }]) {
+    put({ ...good, ...bad })
+    assert.equal(await offered(), null)
+  }
+})
+
+test('a download that is cut off does not leave its file open', async () => {
+  const big = Buffer.alloc(8 * 1024 * 1024)
+  fs.mkdirSync(path.join(dir, 'app'), { recursive: true })
+  fs.mkdirSync(path.join(dir, 'web'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'app', 'app.json'), JSON.stringify({ versionCode: 33, versionName: '0.1.2', sha256: 'a'.repeat(64) }))
+  const files = { '/api/app/apk': path.join(dir, 'app', 'techie-msa-33.apk'), '/big.js': path.join(dir, 'web', 'big.js') }
+  for (const [url, file] of Object.entries(files)) {
+    fs.writeFileSync(file, big)
+    const isOpen = () => fs.readdirSync('/proc/self/fd').some((fd) => {
+      try {
+        return fs.readlinkSync(`/proc/self/fd/${fd}`) === file
+      } catch {
+        return false
+      }
+    })
+    await new Promise<void>((resolve, reject) => {
+      const req = http.get({ socketPath: socket, path: url, headers: VIA }, (res) => {
+        assert.equal(res.statusCode, 200)
+        res.on('error', () => {})
+        res.once('data', () => {
+          assert.ok(isOpen(), `${url} is being read`)
+          res.destroy()
+          resolve()
+        })
+      })
+      req.on('error', reject)
+    })
+    for (let i = 0; i < 100 && isOpen(); i++) await new Promise((r) => setTimeout(r, 10))
+    assert.ok(!isOpen(), `${url} was closed`)
+  }
 })

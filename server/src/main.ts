@@ -10,6 +10,8 @@ import { startSampler } from './live.ts'
 import { tickMaintenance } from './maintenance.ts'
 import { pollMedia } from './media.ts'
 import { oldestQueued } from './outbox.ts'
+import { startPhones } from './phone.ts'
+import { startRemote } from './remote.ts'
 import { dueReports, markSent } from './reports.ts'
 import { runChecks } from './services.ts'
 import { refreshSmart, sampleVolumes } from './storage.ts'
@@ -95,7 +97,9 @@ if (ENV.deadmanUrl) {
 }
 
 const server = startHttp()
+const remote = startRemote()
 void startDiscord()
+startPhones()
 
 let stopping = false
 async function shutdown(signal: string): Promise<void> {
@@ -105,6 +109,8 @@ async function shutdown(signal: string): Promise<void> {
   for (const j of jobs) j.stop()
   server.close()
   server.closeAllConnections()
+  remote?.close()
+  remote?.closeAllConnections()
   await stopDiscord().catch(() => {})
   db.close()
   process.exit(0)

@@ -10,7 +10,7 @@ export interface Maintenance {
 }
 
 /** These are never held: planned work does not explain them, and waiting makes them worse. */
-export const URGENT = ['vpn_leak', 'public_exposure', 'drive_health']
+export const URGENT = ['vpn_leak', 'public_exposure', 'phone_paired', 'drive_health']
 export const MAX_MINUTES = 24 * 60
 
 const KEY = 'maintenance'
@@ -69,6 +69,9 @@ export function endMaintenance(now = Date.now()): void {
   db.exec('BEGIN')
   try {
     for (const q of over) db.prepare('DELETE FROM alert_outbox WHERE alert_id = ?').run(q.alert_id)
+    // Phones get no summary, so what came and went is left out there.
+    const phone = (db.prepare("SELECT o.alert_id, a.rule FROM phone_outbox o JOIN alerts a ON a.id = o.alert_id WHERE o.type = 'fired' AND a.resolved_at IS NOT NULL").all() as { alert_id: number; rule: string }[]).filter((q) => isHeld(q.rule))
+    for (const q of phone) db.prepare('DELETE FROM phone_outbox WHERE alert_id = ?').run(q.alert_id)
     // The first message is about to be sent, so the next reminder is a full interval away.
     db.prepare(`UPDATE alerts SET last_notified_at = ? WHERE resolved_at IS NULL AND rule NOT IN (${URGENT.map(() => '?').join(', ')})`).run(now, ...URGENT)
     kvSet(LAST, { startedAt: m.startedAt, until: now })

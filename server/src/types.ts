@@ -204,6 +204,16 @@ export interface Snapshot {
   /** When the oldest hourly metrics are from. */
   historyFrom: number | null
   discord: { connected: boolean; guildName: string | null }
+  /** The version of the Android app on offer, whatever the phones have. */
+  app: AppRelease | null
+}
+
+export interface AppRelease {
+  versionCode: number
+  versionName: string
+  sha256: string
+  size: number
+  notes: string
 }
 
 /** One live sample, sent every second. Rates in MB/s, memory in GiB, temperatures in °C. */
@@ -349,7 +359,7 @@ export interface SettingsPayload {
   discordChannels: { id: string; name: string }[]
   discordGuilds: { id: string; name: string; channels: { id: string; name: string; canPost: boolean }[] }[]
   mediaConfigured: boolean
-  access: { address: string; login: string; botTokenSet: boolean; deadmanSet: boolean; deadmanLastPing: number | null }
+  access: { address: string; login: string; botTokenSet: boolean; deadmanSet: boolean; deadmanLastPing: number | null; /** Where the Gate is published, if there is one: shown for approval before Funnel does so. */ gate: string | null }
 }
 
 // ---------- media requests (docs/spec.md §16) ----------
@@ -447,6 +457,33 @@ export interface MediaRequester {
   discordId: string
   /** Null until Sentinel has tried to message them. */
   reachable: boolean | null
+}
+
+// ---------- phones (spec §19) ----------
+
+/** What the app needs in order to be sent messages through Firebase. None of it is secret. */
+export interface PhoneClient {
+  projectId: string
+  senderId: string
+  appId: string
+  apiKey: string
+}
+
+export interface PhonesView {
+  /** False until both Firebase files are set up on the Host. */
+  configured: boolean
+  client: PhoneClient | null
+  phones: { id: string; name: string; addedAt: number; lastSentAt: number | null }[]
+  /** Since when an Alert message has been waiting for Firebase to take it. */
+  waitingSince: number | null
+  remote: RemoteView
+}
+
+/** Phones that may be used without the tailnet (spec §20). */
+export interface RemoteView {
+  /** Where the Gate is, or null if there is none. */
+  address: string | null
+  phones: { id: string; name: string; addedAt: number; lastUsedAt: number | null }[]
 }
 
 // ---------- backups (spec §17) ----------

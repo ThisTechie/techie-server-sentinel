@@ -1,9 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { ago, api, useSnapshot, type MediaRequester, type RuleSetting, type Settings as SettingsT, type SettingsPayload, type Severity } from '../api'
+import { ago, api, useSnapshot, type MediaRequester, type PhonesView, type RuleSetting, type Settings as SettingsT, type SettingsPayload, type Severity } from '../api'
 import { Backups } from './Backups'
 import { Loading } from './Overview'
 
-const SECTIONS = ['Alert rules', 'Notifications', 'Reports', 'Media requests', 'Watched services', 'Storage', 'Backups', 'Public exposure', 'Sensors', 'Check intervals', 'Access and secrets'] as const
+const SECTIONS = ['Alert rules', 'Notifications', 'Phones', 'Reports', 'Media requests', 'Watched services', 'Storage', 'Backups', 'Public exposure', 'Sensors', 'Check intervals', 'Access and secrets'] as const
 type Section = (typeof SECTIONS)[number]
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
 const REPORT_SECTIONS = [
@@ -77,6 +77,40 @@ function Requesters({ linked, onLink }: { linked: Record<string, string>; onLink
   )
 }
 
+function Phones() {
+  const [view, setView] = useState<PhonesView | null>(null)
+  const [status, setStatus] = useState<{ err: boolean; text: string } | null>(null)
+  const run = (p: Promise<PhonesView>, done?: string) =>
+    p.then((v) => (setView(v), setStatus(done ? { err: false, text: done } : null))).catch((e: Error) => setStatus({ err: true, text: e.message }))
+  useEffect(() => void run(api.phones()), [])
+  return (
+    <>
+      <h2>Phones <span className="aside">Alerts sent to the Android app</span></h2>
+      {status && <p role="status" style={{ color: status.err ? 'var(--down)' : undefined }}>{status.text}</p>}
+      {view && !view.configured && <p className="muted">Not set up. The README's "Phone" section says how.</p>}
+      {view?.configured && !view.phones.length && <p className="muted">No phones yet. Turn Alerts on in the app to add one.</p>}
+      {view?.waitingSince && <p>Firebase is not taking messages. The oldest was queued {ago(view.waitingSince)}.</p>}
+      {view?.phones.map((p) => (
+        <div key={p.id} style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', padding: '8px 0' }}>
+          <span style={{ flex: 1 }}>{p.name} <span className="muted">Last message {ago(p.lastSentAt)}</span></span>
+          <button className="btn" onClick={() => run(api.testPhone(p.id), `Sent a test message to ${p.name}.`)}>Send test</button>
+          <button className="btn" onClick={() => window.confirm(`Stop sending Alerts to ${p.name}?`) && run(api.removePhone(p.id))}>Remove</button>
+        </div>
+      ))}
+      <h2>Without Tailscale <span className="aside">Phones that can use Sentinel from the internet</span></h2>
+      {view && !view.remote.address && <p className="muted">Not set up. The README's "Phone without Tailscale" section says how.</p>}
+      {view?.remote.address && !view.remote.phones.length && <p className="muted">No phones yet. Turn on Use without Tailscale in the app to add one.</p>}
+      {view?.remote.phones.map((p) => (
+        <div key={p.id} style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', padding: '8px 0' }}>
+          <span style={{ flex: 1 }}>{p.name} <span className="muted">Added {ago(p.addedAt)}, last used {ago(p.lastUsedAt)}</span></span>
+          <button className="btn" onClick={() => window.confirm(`Stop ${p.name} from using Sentinel without Tailscale?`) && run(api.unpairPhone(p.id), `${p.name} can no longer be used without Tailscale.`)}>Remove</button>
+        </div>
+      ))}
+      {!!view?.remote.phones.length && <p className="muted">If you lose a phone, remove it here and above. It stops working at once.</p>}
+    </>
+  )
+}
+
 export default function Settings() {
   const { snap } = useSnapshot()
   const [section, setSection] = useState<Section>('Alert rules')
@@ -147,7 +181,7 @@ export default function Settings() {
     </Field>
   )
 
-  const exposureKeys = [...new Set([...snap.exposures.map((e) => e.address), ...draft.approvedExposures])]
+  const exposureKeys = [...new Set([...snap.exposures.map((e) => e.address), ...draft.approvedExposures, ...(payload.access.gate ? [payload.access.gate] : [])])]
   const dashKey = (k: string) => k.split('/')[0] === payload.access.address.split(':').pop()
 
   return (
@@ -536,6 +570,8 @@ export default function Settings() {
               {saveBar()}
             </>
           )}
+
+          {section === 'Phones' && <Phones />}
 
           {section === 'Access and secrets' && (
             <>

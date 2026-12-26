@@ -41,7 +41,7 @@ test('a Wake is followed until the PC is Awake, one at a time', async () => {
   const io = fake((at) => (at > 100_000 ? 'awake' : 'asleep'))
   const { message, done } = startWake('Discord', io)
   assert.equal(message, 'Waking MY-PC…')
-  assert.throws(() => startWake('Dashboard', io), WakeError)
+  assert.throws(() => startWake('the Dashboard', io), WakeError)
   assert.match(await done, /^MY-PC is awake, after 10\d s\.$/)
   assert.equal(io.sent, 3)
   assert.equal(homePc()!.wake!.result, 'awake')
@@ -49,19 +49,19 @@ test('a Wake is followed until the PC is Awake, one at a time', async () => {
 
 test('a Wake gives up, and another can then start', async () => {
   const io = fake(() => 'asleep')
-  assert.match(await startWake('Dashboard', io).done, /^No sign of MY-PC after 5 minutes/)
+  assert.match(await startWake('the Dashboard', io).done, /^No sign of MY-PC after 5 minutes/)
   assert.ok(io.t - io.start >= 300_000 && io.t - io.start < 310_000)
   noteHomePc(status(false))
   assert.equal(homePc()!.wake!.result, 'no-sign')
   noteHomePc(status(true))
   assert.equal(homePc()!.wake, null, 'it started after all')
   const again = fake(() => 'asleep', true)
-  assert.match(await startWake('Dashboard', again).done, /could not be sent: no network/)
+  assert.match(await startWake('the Dashboard', again).done, /could not be sent: no network/)
 })
 
 test('waking a PC that looks Awake sends the packets but claims nothing', async () => {
   const io = fake(() => 'awake')
-  assert.match(await startWake('Dashboard', io).done, /already looked awake/)
+  assert.match(await startWake('the Dashboard', io).done, /already looked awake/)
   assert.equal(io.sent, 3)
   assert.equal(homePc()!.wake!.result, 'sent')
 })

@@ -32,6 +32,20 @@ CREATE TABLE IF NOT EXISTS alert_outbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT, alert_id INTEGER NOT NULL, type TEXT NOT NULL,
   mention INTEGER NOT NULL, queued_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS phone_outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, alert_id INTEGER NOT NULL, type TEXT NOT NULL,
+  mention INTEGER NOT NULL, queued_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS phones (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, token TEXT NOT NULL, key TEXT NOT NULL,
+  added_at INTEGER NOT NULL, last_sent_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS remote_phones (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, daily TEXT NOT NULL, confirmed TEXT NOT NULL, reply_key TEXT NOT NULL,
+  added_at INTEGER NOT NULL, last_used_at INTEGER
+);
+-- Requests from phones that have been carried out, so that none is carried out twice.
+CREATE TABLE IF NOT EXISTS remote_used (id TEXT PRIMARY KEY, until INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS subject_snoozes (
   rule TEXT NOT NULL, subject_key TEXT NOT NULL, subject TEXT NOT NULL, until INTEGER NOT NULL,
   PRIMARY KEY (rule, subject_key)
@@ -175,6 +189,7 @@ export function prune(now = Date.now()): void {
   )
   db.prepare('DELETE FROM media_requests WHERE closed_at IS NOT NULL AND closed_at < ?').run(now - 365 * day)
   db.prepare('DELETE FROM alert_outbox WHERE queued_at < ?').run(now - 7 * day)
+  db.prepare('DELETE FROM phone_outbox WHERE queued_at < ?').run(now - day)
   db.prepare('DELETE FROM subject_snoozes WHERE until < ?').run(now)
   db.prepare('DELETE FROM metric_minutes WHERE ts < ?').run(Math.floor((now - 8 * day) / 1000))
 }

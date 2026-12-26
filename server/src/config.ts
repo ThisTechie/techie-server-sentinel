@@ -28,12 +28,19 @@ export const ENV = {
   /** Listen here instead of on the port, so that only this user and root can connect (ADR-0008). */
   socket: env('SENTINEL_DEV') === '1' ? '' : env('SENTINEL_SOCKET'),
   dbPath: env('SENTINEL_DB', path.join(ROOT, 'data', 'sentinel.sqlite3')),
+  /** Where the Android app's new versions are put (spec §21). */
+  appDir: env('SENTINEL_APP_DIR', path.join(ROOT, 'data', 'app')),
   webDist: env('SENTINEL_WEB_DIST', path.join(ROOT, 'web', 'dist')),
   operatorLogin: env('SENTINEL_OPERATOR_LOGIN'),
   dashboardPort: Number(env('SENTINEL_DASHBOARD_PORT', '8445')),
   tailnetName: env('SENTINEL_TAILNET_NAME', 'localhost'),
   discordToken: env('DISCORD_TOKEN'),
   deadmanUrl: env('HEALTHCHECK_URL'),
+  /** Firebase, for messages to the Operator's phones (ADR-0010): the key file Sentinel signs in with, and the app's google-services.json. */
+  fcmServiceAccount: env('SENTINEL_FCM_SERVICE_ACCOUNT'),
+  fcmClient: env('SENTINEL_FCM_CLIENT'),
+  /** Shared with the Gate, which lets paired phones in without the tailnet (ADR-0011). Empty: off. */
+  gateDir: env('SENTINEL_GATE_DIR').replace(/\/+$/, ''),
   netdataUrl: env('NETDATA_URL', 'http://127.0.0.1:19999'),
   lanInterface: env('SENTINEL_LAN_IF', 'eth0'),
   /** The Home PC: its Tailscale device name, and its network card's address. Both are needed (ADR-0009). */
@@ -102,6 +109,7 @@ export const RULES: (RuleInfo & Omit<RuleSetting, 'id' | 'enabled' | 'mention'>)
   { id: 'reboot_required', name: 'Reboot Required', condition: 'longer than {t} days', unit: 'days', severity: 'Warning', threshold: 3, holdSeconds: 0 },
   { id: 'firmware_update', name: 'Firmware update available', condition: 'any', unit: null, severity: 'Info', threshold: null, holdSeconds: 0 },
   { id: 'public_exposure', name: 'Unapproved Public Exposure', condition: 'Funnel publishes something not approved', unit: null, severity: 'Critical', threshold: null, holdSeconds: 0 },
+  { id: 'phone_paired', name: 'Phone paired', condition: 'a phone can now be used without Tailscale, in the last 10 min', unit: null, severity: 'Warning', threshold: null, holdSeconds: 0 },
   { id: 'netdata_down', name: 'Netdata unreachable', condition: 'no metrics', unit: null, severity: 'Critical', threshold: null, holdSeconds: 120 },
   { id: 'request_failed', name: 'Request Failed', condition: 'Seerr could not hand it to Radarr or Sonarr', unit: null, severity: 'Warning', threshold: null, holdSeconds: 0 },
   { id: 'request_stalled', name: 'Request Stalled', condition: 'released, but nothing in qBittorrent after {t} h', unit: 'h', severity: 'Warning', threshold: 6, holdSeconds: 0 },
