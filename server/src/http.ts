@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import { createHash } from 'node:crypto'
 import http from 'node:http'
 import path from 'node:path'
+import { pipeline, type Readable } from 'node:stream'
 import { acknowledge, olderAlerts, snooze, snoozeAlert, unsnooze } from './alerts.ts'
 import { appRelease, openApk } from './appRelease.ts'
 import { BackupInputError, backupView, PeopleOnline, pauseBackups, runBackupNow, saveBackupSettings } from './backup.ts'
@@ -56,6 +57,9 @@ function send(res: http.ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...SECURITY_HEADERS })
   res.end(json)
 }
+
+/** Closes both ends whichever stops first. `pipe` would leave the file open when a download is cut off. */
+const stream = (from: Readable, res: http.ServerResponse): void => void pipeline(from, res, () => {})
 
 async function readJson<T>(req: http.IncomingMessage): Promise<T> {
   let size = 0
@@ -286,7 +290,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     const r = appRelease()
     if (!r) throw new HttpError(404, 'There is no new version of the app')
     res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': r.size, 'Cache-Control': 'no-store', ...SECURITY_HEADERS })
-    openApk(r).on('error', () => res.destroy()).pipe(res)
+    stream(openApk(r), res)
     return
   }
   if (route === 'GET /api/phones') return send(res, 200, phonesView())
@@ -337,7 +341,7 @@ function serveStatic(res: http.ServerResponse, pathname: string): void {
     'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
     ...SECURITY_HEADERS,
   })
-  fs.createReadStream(file).pipe(res)
+  stream(fs.createReadStream(file), res)
 }
 
 export function startHttp(): http.Server {

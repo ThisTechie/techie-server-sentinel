@@ -12,6 +12,7 @@ const socket = path.join(dir, 'dashboard.sock')
 process.env.SENTINEL_DB = path.join(dir, 'db.sqlite3')
 process.env.SENTINEL_SOCKET = socket
 process.env.SENTINEL_APP_DIR = path.join(dir, 'app')
+process.env.SENTINEL_WEB_DIST = path.join(dir, 'web')
 process.env.SENTINEL_OPERATOR_LOGIN = 'op@example.com'
 process.env.SENTINEL_TAILNET_NAME = 'host.example.ts.net'
 delete process.env.SENTINEL_DEV
@@ -126,5 +127,37 @@ test('a new version of the app is offered once it is all there, and only to the 
   for (const bad of [{ versionCode: '../../x' }, { versionCode: 0 }, { versionName: '<b>' }, { sha256: 'x' }]) {
     put({ ...good, ...bad })
     assert.equal(await offered(), null)
+  }
+})
+
+test('a download that is cut off does not leave its file open', async () => {
+  const big = Buffer.alloc(8 * 1024 * 1024)
+  fs.mkdirSync(path.join(dir, 'app'), { recursive: true })
+  fs.mkdirSync(path.join(dir, 'web'), { recursive: true })
+  fs.writeFileSync(path.join(dir, 'app', 'app.json'), JSON.stringify({ versionCode: 33, versionName: '0.1.2', sha256: 'a'.repeat(64) }))
+  const files = { '/api/app/apk': path.join(dir, 'app', 'techie-msa-33.apk'), '/big.js': path.join(dir, 'web', 'big.js') }
+  for (const [url, file] of Object.entries(files)) {
+    fs.writeFileSync(file, big)
+    const isOpen = () => fs.readdirSync('/proc/self/fd').some((fd) => {
+      try {
+        return fs.readlinkSync(`/proc/self/fd/${fd}`) === file
+      } catch {
+        return false
+      }
+    })
+    await new Promise<void>((resolve, reject) => {
+      const req = http.get({ socketPath: socket, path: url, headers: VIA }, (res) => {
+        assert.equal(res.statusCode, 200)
+        res.on('error', () => {})
+        res.once('data', () => {
+          assert.ok(isOpen(), `${url} is being read`)
+          res.destroy()
+          resolve()
+        })
+      })
+      req.on('error', reject)
+    })
+    for (let i = 0; i < 100 && isOpen(); i++) await new Promise((r) => setTimeout(r, 10))
+    assert.ok(!isOpen(), `${url} was closed`)
   }
 })
