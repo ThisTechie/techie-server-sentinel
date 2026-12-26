@@ -69,7 +69,7 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 - **History:** Sentinel averages the live samples into one-minute buckets and keeps them in SQLite for 8 days, then as hourly averages and peaks for good, because Netdata keeps no per-thread CPU, per-app CPU or gluetun tunnel history.
   - A peak is the highest one-minute average within the hour, or the lowest for available memory and fan speed.
   - Hours are summed up as they end, and at start for any that are missing.
-- **For the app:** the state also holds the last 15 minutes of CPU, memory, network and temperatures as 10-second averages, with the current load, clock and fan speed. The newest point is the latest sample. `GET /api/recent` gives this alone, and the app asks for it every 2 seconds while its Overview is open.
+- **For the app:** the state also holds the last 15 minutes of CPU, memory, network and temperatures as 10-second averages, with the current load, clock and fan speed. The newest point is the latest sample. `GET /api/recent` gives this alone, and the app asks for it every 2 seconds while its Overview is open. For its Metrics page, `GET /api/metrics?range=` gives everything the Dashboard's page shows for a range in one answer, and `GET /api/metrics/live` the last 15 minutes of every metric, again every 2 seconds.
 - **If Netdata is unreachable:** the Dashboard shows "No live metrics" and the *Netdata unreachable* Alert Rule fires.
 
 ## 4. Watched Services and Service Checks
@@ -526,10 +526,12 @@ phone ── Funnel :443/phone ── Gate (own user, no network) ── Unix so
 
 | Action | Signed with |
 |---|---|
-| `view`, `acknowledge`, `snooze` | either key |
-| `wake`, `decide`, `maintenance` | *confirmed*, which the phone releases only after its screen lock |
+| To read: `view`, `recent`, `live`, `metrics`, `services`, `media`, `alerts`, `older` | either key |
+| `acknowledge`, `snooze` (one subject), `unsnooze` | either key |
+| `wake`, `decide`, `maintenance`, `snoozeRule` (a whole Alert Rule) | *confirmed*, which the phone releases only after its screen lock |
 
 - `view` gives what the app shows and no more. Pending updates are only counted, so that nobody learns which security updates are missing. The last 15 minutes of metrics (§3) are included, and `recent` gives those alone.
+- The others that read each give one page of the Dashboard. There is none for Updates: the list, its commands and checking for more need the tailnet.
 - **Closing it.** Turning off Funnel for `/phone`, or stopping the Gate's socket, leaves the Dashboard and Alerts as they are.
 - **Removing a phone**, in Settings, Phones, or in the app, takes effect at once.
 

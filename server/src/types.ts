@@ -280,6 +280,26 @@ export interface History {
   peaks?: Record<string, (number | null)[]>
 }
 
+/** Every metric over the last 15 minutes, in the same steps as `Recent`. */
+export interface LiveMetrics extends History {
+  step: number
+  until: number
+  at: number
+}
+
+/** All that the app's Metrics page shows. The steps are there only for `15m`. */
+export interface MetricsView extends History, Partial<Pick<LiveMetrics, 'step' | 'until' | 'at'>> {
+  /** GiB. */
+  memTotal: number
+  /** Where the CPU temperature Alert Rules begin, in °C. */
+  limits: { warn: number | null; crit: number | null }
+  /** When the oldest hourly metrics are from. */
+  historyFrom: number | null
+  space: SpaceHistory
+  smart: Smart
+  containers: Container[]
+}
+
 /** Free space in GB. Ranges under a day show the last 24 hours. */
 export interface SpaceHistory {
   t: number[]

@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 process.env.SENTINEL_DB = path.join(os.tmpdir(), `sentinel-recent-test-${process.pid}.sqlite3`)
 process.env.SENTINEL_DEV = '1'
-const { recentFrom } = await import('./recent.ts')
+const { liveFrom, recentFrom } = await import('./recent.ts')
 type Samples = Parameters<typeof recentFrom>[0]
 
 const at = (t: number, cpu: number) =>
@@ -44,4 +44,17 @@ test('nothing is claimed about now when Netdata has stopped answering', () => {
   assert.equal(r.series.cpu.at(-1), null)
   assert.equal(r.series.cpu.at(-7), 5)
   assert.equal(recentFrom([], 1_800_000_000, 32).now, null)
+})
+
+test('the live metrics hold every one of them, in the same steps', () => {
+  const now = 1_800_000_005
+  const s = (t: number, cpu: number) => ({ ...at(t, cpu), threads: [cpu, 1], cpuPlex: null })
+  const r = liveFrom([s(now - 15, 10), s(now - 13, 21), s(now - 1, 7)], now)
+  assert.equal(r.t.length, 90)
+  assert.equal(r.t.at(-1), 1_800_000_000)
+  assert.deepEqual(r.series.cpu.slice(-3), [null, 15.5, 7])
+  assert.deepEqual(r.series['threads.0'].slice(-2), [15.5, 7])
+  assert.equal(r.series['load.2'].at(-1), 3)
+  assert.equal(r.series.cpuPlex, undefined, 'nothing was read')
+  assert.deepEqual(liveFrom([], now).series, {})
 })

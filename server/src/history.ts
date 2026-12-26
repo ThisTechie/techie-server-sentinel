@@ -180,7 +180,8 @@ export function history(range: HistoryRange, nowSec = Math.floor(Date.now() / 10
     }
   }
   const series: History['series'] = {}
-  for (const k of Object.keys(sum)) series[k] = sum[k].map((s, i) => (cnt[k][i] ? s / cnt[k][i] : null))
+  for (const k of Object.keys(sum)) series[k] = sum[k].map((s, i) => (cnt[k][i] ? short(s / cnt[k][i]) : null))
+  for (const k of Object.keys(peaks)) peaks[k] = peaks[k].map((v) => (v === null ? null : short(v)))
   return { t: times(a), series, ...(long && { peaks }) }
 }
 
@@ -194,7 +195,7 @@ export function spaceHistory(range: HistoryRange, nowSec = Math.floor(Date.now()
     spaces: shown.map((v) => {
       const free: (number | null)[] = new Array(a.n).fill(null)
       const rows = db.prepare('SELECT CAST((ts / 1000 - ?1) / ?2 AS INTEGER) i, AVG(free_bytes) free FROM volume_samples WHERE mount = ?3 AND ts >= ?1 * 1000 AND ts < ?4 * 1000 GROUP BY i').all(a.start, a.bucket, v.mount, nowSec) as { i: number; free: number }[]
-      for (const r of rows) if (r.i < a.n) free[r.i] = r.free / 1e9
+      for (const r of rows) if (r.i < a.n) free[r.i] = short(r.free / 1e9)
       const limit = (pct: number, gb: number) => Math.max((pct / 100) * v.sizeGb, gb)
       return { mount: v.mount, name: v.name, free, sizeGb: v.sizeGb, warnGb: limit(v.warnPct, v.warnGb), critGb: limit(v.critPct, v.critGb) }
     }),
