@@ -28,6 +28,8 @@ export const ENV = {
   /** Listen here instead of on the port, so that only this user and root can connect (ADR-0008). */
   socket: env('SENTINEL_DEV') === '1' ? '' : env('SENTINEL_SOCKET'),
   dbPath: env('SENTINEL_DB', path.join(ROOT, 'data', 'sentinel.sqlite3')),
+  /** Where the Android app's new versions are put (spec §21). */
+  appDir: env('SENTINEL_APP_DIR', path.join(ROOT, 'data', 'app')),
   webDist: env('SENTINEL_WEB_DIST', path.join(ROOT, 'web', 'dist')),
   operatorLogin: env('SENTINEL_OPERATOR_LOGIN'),
   dashboardPort: Number(env('SENTINEL_DASHBOARD_PORT', '8445')),

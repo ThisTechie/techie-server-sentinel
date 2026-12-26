@@ -531,3 +531,13 @@ phone ── Funnel :443/phone ── Gate (own user, no network) ── Unix so
 - `view` gives what the app shows and no more. Pending updates are only counted, so that nobody learns which security updates are missing.
 - **Closing it.** Turning off Funnel for `/phone`, or stopping the Gate's socket, leaves the Dashboard and Alerts as they are.
 - **Removing a phone**, in Settings, Phones, or in the app, takes effect at once.
+
+## 21. App updates
+
+Sentinel hands new versions of the Android app to the Operator's phones.
+
+- **Publishing.** `tools/publish.ps1` in the app's repository copies the APK and `app.json` (version, SHA-256, notes) to `data/app/` over SSH. `app.json` goes last, so a version is on offer only when it is all there.
+- **Noticing.** The state the app reads names the version on offer, also through the Gate. The app compares it with its own.
+- **Downloading** is over the tailnet only. The Gate does not carry it.
+- **Trust.** The app checks the SHA-256, the package name and the version. Android refuses an APK that is not signed with the key of the app it replaces, so somebody who took over the Host could hold updates back but not forge one.
+- Sentinel cannot install anything. Android asks on the phone.

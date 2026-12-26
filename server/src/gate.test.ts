@@ -85,7 +85,7 @@ test('a paired phone sees what its app shows, and no more', async () => {
   const raw = request({ do: 'view' })
   const { status, body } = await ask(raw)
   assert.equal(status, 200)
-  assert.deepEqual(Object.keys(body.state).sort(), ['alerts', 'generatedAt', 'groups', 'homePc', 'maintenance', 'rebootRequiredSince', 'services', 'updates', 'volumes'])
+  assert.deepEqual(Object.keys(body.state).sort(), ['alerts', 'app', 'generatedAt', 'groups', 'homePc', 'maintenance', 'rebootRequiredSince', 'services', 'updates', 'volumes'])
   assert.deepEqual(body.media, { pending: [] })
   assert.ok(body.state.services.length)
   assert.ok(remoteView().phones[0].lastUsedAt)

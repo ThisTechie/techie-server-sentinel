@@ -11,6 +11,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sentinel-http-test-'))
 const socket = path.join(dir, 'dashboard.sock')
 process.env.SENTINEL_DB = path.join(dir, 'db.sqlite3')
 process.env.SENTINEL_SOCKET = socket
+process.env.SENTINEL_APP_DIR = path.join(dir, 'app')
 process.env.SENTINEL_OPERATOR_LOGIN = 'op@example.com'
 process.env.SENTINEL_TAILNET_NAME = 'host.example.ts.net'
 delete process.env.SENTINEL_DEV
@@ -106,4 +107,24 @@ test('the exposure list recognises the socket as Sentinel', () => {
   const p = parseServeStatus(st, ['8445/'], 8445)
   assert.equal(p.selfExposed, true)
   assert.deepEqual(p.exposures, [{ address: '8445/', serves: 'Sentinel', approved: false }])
+})
+
+test('a new version of the app is offered once it is all there, and only to the Operator', async () => {
+  const offered = async () => (await ask('GET', '/api/state', VIA)).body.app
+  const put = (o: object) => fs.writeFileSync(path.join(dir, 'app', 'app.json'), JSON.stringify(o))
+  const good = { versionCode: 32, versionName: '0.1.1', sha256: 'a'.repeat(64), notes: 'Better' }
+  assert.equal(await offered(), null)
+  assert.equal((await ask('GET', '/api/app/apk', VIA)).status, 404)
+  fs.mkdirSync(path.join(dir, 'app'))
+  put(good)
+  assert.equal(await offered(), null)
+  // JSON, only because that is what ask() reads.
+  fs.writeFileSync(path.join(dir, 'app', 'techie-msa-32.apk'), '"apk"')
+  assert.deepEqual(await offered(), { ...good, size: 5 })
+  assert.deepEqual(await ask('GET', '/api/app/apk', VIA), { status: 200, body: 'apk' })
+  assert.equal((await ask('GET', '/api/app/apk', { ...VIA, 'tailscale-user-login': 'other@example.com' })).status, 403)
+  for (const bad of [{ versionCode: '../../x' }, { versionCode: 0 }, { versionName: '<b>' }, { sha256: 'x' }]) {
+    put({ ...good, ...bad })
+    assert.equal(await offered(), null)
+  }
 })

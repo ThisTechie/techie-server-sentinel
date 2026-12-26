@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 import http from 'node:http'
 import { acknowledge, alertsView, snoozeAlert } from './alerts.ts'
+import { appRelease } from './appRelease.ts'
 import { ENV } from './config.ts'
 import { db } from './db.ts'
 import { isGenuine, MAX_REQUEST, parseRequest, type Strength } from './gate.ts'
@@ -37,6 +38,7 @@ async function view() {
       volumes: volumesView().map(({ name, sizeGb, freeGb, fullInDays, staleSince, warnPct, warnGb }) => ({ name, sizeGb, freeGb, fullInDays, staleSince, warnPct, warnGb })),
       updates: updatesView().updates.map((u) => ({ security: u.security })),
       rebootRequiredSince: rebootRequiredSince(),
+      app: appRelease(),
     },
     media: pending && { pending: pending.map(({ id, title, year, requester, size, missingProfiles }) => ({ id, title, year, requester, size, missingProfiles })) },
   }

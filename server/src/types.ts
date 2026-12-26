@@ -204,6 +204,16 @@ export interface Snapshot {
   /** When the oldest hourly metrics are from. */
   historyFrom: number | null
   discord: { connected: boolean; guildName: string | null }
+  /** The version of the Android app on offer, whatever the phones have. */
+  app: AppRelease | null
+}
+
+export interface AppRelease {
+  versionCode: number
+  versionName: string
+  sha256: string
+  size: number
+  notes: string
 }
 
 /** One live sample, sent every second. Rates in MB/s, memory in GiB, temperatures in °C. */

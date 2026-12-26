@@ -123,6 +123,10 @@ To close the Gate, run `sudo tailscale funnel --https=443 --set-path=/phone off`
 
 After an update that changes `server/src/gate.ts` or the Gate's files in `deploy/`, build and run the script again.
 
+## Updates to the app
+
+When a new version of the app is put in `data/app/`, the app's Server tab offers it. Publish one from the PC that builds it, with `tools/publish.ps1` in the app's repository. The download needs Tailscale.
+
 ## Development
 
 ```sh

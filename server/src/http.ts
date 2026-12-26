@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import http from 'node:http'
 import path from 'node:path'
 import { acknowledge, olderAlerts, snooze, snoozeAlert, unsnooze } from './alerts.ts'
+import { appRelease, openApk } from './appRelease.ts'
 import { BackupInputError, backupView, PeopleOnline, pauseBackups, runBackupNow, saveBackupSettings } from './backup.ts'
 import { ENV, RULE_INFO } from './config.ts'
 import { getSettings, kvGet, saveSettings } from './db.ts'
@@ -280,6 +281,13 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
       throw e
     }
     return send(res, 202, { ok: true })
+  }
+  if (route === 'GET /api/app/apk') {
+    const r = appRelease()
+    if (!r) throw new HttpError(404, 'There is no new version of the app')
+    res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': r.size, 'Cache-Control': 'no-store', ...SECURITY_HEADERS })
+    openApk(r).on('error', () => res.destroy()).pipe(res)
+    return
   }
   if (route === 'GET /api/phones') return send(res, 200, phonesView())
   if ((m = url.pathname.match(/^\/api\/phones\/([\w-]+)(\/test)?$/))) {

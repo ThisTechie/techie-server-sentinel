@@ -1,4 +1,5 @@
 import { alertsView, snoozesView } from './alerts.ts'
+import { appRelease } from './appRelease.ts'
 import { backupRunning } from './backup.ts'
 import { getSettings } from './db.ts'
 import { discordStatus } from './discord.ts'
@@ -44,5 +45,6 @@ export async function snapshot(): Promise<Snapshot> {
     netdataOk: netdataOk(),
     historyFrom: historyFrom(),
     discord: discordStatus(),
+    app: appRelease(),
   }
 }
