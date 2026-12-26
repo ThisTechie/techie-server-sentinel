@@ -11,6 +11,7 @@ import { homePc, startWake, WakeError } from './homePc.ts'
 import { endMaintenance, maintenance, MAX_MINUTES, startMaintenance } from './maintenance.ts'
 import { DecisionError, decide, mediaConfigured, mediaView, NeedsConfirmation, PROFILES } from './media.ts'
 import { seal } from './phone.ts'
+import { recentView } from './recent.ts'
 import { publishKeys, remotePhones } from './remotePhones.ts'
 import { servicesView } from './services.ts'
 import { groupsView } from './snapshot.ts'
@@ -30,7 +31,7 @@ async function view() {
   return {
     state: {
       generatedAt: Date.now(),
-      services: servicesView().map(({ id, name, status, detail }) => ({ id, name, status, detail })),
+      services: servicesView().map(({ id, name, status, detail, lastCheck, uptime30d }) => ({ id, name, status, detail, lastCheck, uptime30d })),
       groups: groupsView(),
       alerts: alertsView().filter((a) => !a.resolvedAt).map(({ id, ruleName, severity, subject, value, startedAt, resolvedAt, acknowledged }) => ({ id, ruleName, severity, subject, value, startedAt, resolvedAt, acknowledged })),
       maintenance: maintenance(),
@@ -38,6 +39,7 @@ async function view() {
       volumes: volumesView().map(({ name, sizeGb, freeGb, fullInDays, staleSince, warnPct, warnGb }) => ({ name, sizeGb, freeGb, fullInDays, staleSince, warnPct, warnGb })),
       updates: updatesView().updates.map((u) => ({ security: u.security })),
       rebootRequiredSince: rebootRequiredSince(),
+      recent: recentView(),
       app: appRelease(),
     },
     media: pending && { pending: pending.map(({ id, title, year, requester, size, missingProfiles }) => ({ id, title, year, requester, size, missingProfiles })) },

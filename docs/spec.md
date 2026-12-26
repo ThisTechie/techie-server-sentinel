@@ -69,6 +69,7 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 - **History:** Sentinel averages the live samples into one-minute buckets and keeps them in SQLite for 8 days, then as hourly averages and peaks for good, because Netdata keeps no per-thread CPU, per-app CPU or gluetun tunnel history.
   - A peak is the highest one-minute average within the hour, or the lowest for available memory and fan speed.
   - Hours are summed up as they end, and at start for any that are missing.
+- **For the app:** the state also holds the last 15 minutes of CPU, memory, network and temperatures as 10-second averages, with the current load, clock and fan speed.
 - **If Netdata is unreachable:** the Dashboard shows "No live metrics" and the *Netdata unreachable* Alert Rule fires.
 
 ## 4. Watched Services and Service Checks
@@ -528,7 +529,7 @@ phone ── Funnel :443/phone ── Gate (own user, no network) ── Unix so
 | `view`, `acknowledge`, `snooze` | either key |
 | `wake`, `decide`, `maintenance` | *confirmed*, which the phone releases only after its screen lock |
 
-- `view` gives what the app shows and no more. Pending updates are only counted, so that nobody learns which security updates are missing.
+- `view` gives what the app shows and no more. Pending updates are only counted, so that nobody learns which security updates are missing. The last 15 minutes of metrics (§3) are included.
 - **Closing it.** Turning off Funnel for `/phone`, or stopping the Gate's socket, leaves the Dashboard and Alerts as they are.
 - **Removing a phone**, in Settings, Phones, or in the app, takes effect at once.
 

@@ -201,6 +201,7 @@ export interface Snapshot {
   exposures: Exposure[]
   sensors: SensorInfo[]
   netdataOk: boolean
+  recent: Recent
   /** When the oldest hourly metrics are from. */
   historyFrom: number | null
   discord: { connected: boolean; guildName: string | null }
@@ -251,6 +252,20 @@ export interface LiveSample {
   netVpnIn: number
   netVpnOut: number
   load: [number, number, number]
+}
+
+/** The last 15 minutes of the main metrics, for the app. */
+export interface Recent {
+  /** Seconds that each point is the average of. */
+  step: number
+  /** When the last step ends, in unix seconds. */
+  until: number
+  /** GiB. */
+  memTotal: number
+  /** Oldest first, and null where nothing was read. */
+  series: Record<'cpu' | 'memUsed' | 'memCached' | 'netLanIn' | 'netVpnIn' | 'netTsOut' | 'tPkg' | 'tNvme' | 'tMem' | 'tAmbient', (number | null)[]>
+  /** Null when Netdata cannot be reached. */
+  now: { load: [number, number, number]; clock: number; fanRpm: number | null; fanPwm: number | null } | null
 }
 
 export type HistoryRange = '15m' | '1h' | '6h' | '24h' | '7d' | '30d' | '90d' | '1y' | 'all'
