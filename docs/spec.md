@@ -246,7 +246,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 **Pages.** These match the approved mockup in `web/`:
 
 1. **Overview**
-   - **In use:** whether anyone is watching Jellyfin or playing on an AMP game server, how many and who. It is checked every 30 s, from Jellyfin's session list and AMP's own player count, which covers every game AMP can count. Names come from the server list, for Minecraft only. Without an AMP account, only Minecraft servers are checked, and the text says Minecraft. A stream paused for over 30 minutes doesn't count. What people watch is not shown. If either cannot be read, it says so instead of "Not in use". While a Backup runs, the same bar shows its step and progress.
+   - **In use:** whether anyone is watching Jellyfin or Plex or playing on an AMP game server, how many and who. It is checked every 30 s, from Jellyfin's and Plex's session lists and AMP's own player count, which covers every game AMP can count. Names come from the server list, for Minecraft only. Without an AMP account, only Minecraft servers are checked, and the text says Minecraft. Without a Plex token, Plex is not mentioned. A stream paused for over 30 minutes doesn't count; Plex doesn't say since when, so Sentinel counts from when it first saw the pause. What people watch is not shown. If any cannot be read, it says so instead of "Not in use". While a Backup runs, the same bar shows its step and progress.
    - The service **schematic**: the Host with its Service Groups and services, shown with Status lamps. gluetun and qbittorrent are drawn connected, to show that qbittorrent's traffic runs through gluetun.
    - Temperatures with sparklines, fan, Storage bars with the Fill Forecast, and live CPU, Memory and Network charts.
    - Firing Alerts, an Updates summary, and Host info.
@@ -476,11 +476,11 @@ The rating is cautious: it assumes the whole Request is on the disk at once, tho
 |---|---|
 | How often | Every 6 or 12 hours, every night, twice a week (Sunday and Thursday nights), once a week |
 | Start time, night | 04:00 and Sunday by default. A start before noon falls on the morning after the chosen night |
-| Smart delay | Waits while anyone is on a game server or watching Jellyfin, for 1 to 12 hours at most (4 by default) or with no limit. An overdue Backup still raises an Alert |
+| Smart delay | Waits while anyone is on a game server or watching Jellyfin or Plex, for 1 to 12 hours at most (4 by default) or with no limit. An overdue Backup still raises an Alert |
 | Pause | 1 to 30 days, or resume |
 | Back up now | Ignores a pause and the smart delay. Asks first if people are online |
 
-The service checks Jellyfin and Minecraft itself. Sentinel shares its own counts in `data/usage.json`, so players in other AMP games hold a Backup too.
+The service checks Jellyfin and Minecraft itself. Sentinel shares its own counts in `data/usage.json`, so players in other AMP games and people watching Plex hold a Backup too. The service takes the higher of the two counts, and ignores Sentinel's when it is over 3 minutes old. So while Sentinel is stopped, Plex does not hold a Backup.
 
 **Overdue** means no good Backup for 1 day (every 6 h), 1.5 days (12 h), 2 days (nightly), 5 days (twice a week) or 9 days (weekly). The service works out the time; a pause stops the clock.
 

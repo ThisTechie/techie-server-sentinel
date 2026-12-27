@@ -156,7 +156,10 @@ export interface Usage {
   servers: ({ name: string } & UsageCount)[] | null
   /** False when Sentinel has no AMP account, so it can only ask Minecraft servers. */
   amp: boolean
+  /** People watching Jellyfin. */
   viewers: UsageCount | null
+  /** People watching Plex. Missing when Sentinel has no Plex token. */
+  plex?: UsageCount | null
   checkedAt: number | null
 }
 

@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import { acknowledge, alertsView, olderAlerts, snooze, snoozeAlert, snoozesView, unsnooze } from './alerts.ts'
 import { appRelease } from './appRelease.ts'
+import { backupRunning } from './backup.ts'
 import { ENV } from './config.ts'
 import { db } from './db.ts'
 import { isGenuine, MAX_REQUEST, parseRequest, type Strength } from './gate.ts'
@@ -19,6 +20,7 @@ import { groupsView } from './snapshot.ts'
 import { volumesView } from './storage.ts'
 import type { HistoryRange, MediaQuality } from './types.ts'
 import { rebootRequiredSince, updatesView } from './updates.ts'
+import { usageView } from './usage.ts'
 import { errMsg, log } from './util.ts'
 
 type Answer = { status: number; body: unknown }
@@ -32,6 +34,8 @@ async function view() {
   return {
     state: {
       generatedAt: Date.now(),
+      usage: usageView(),
+      backupRunning: backupRunning(),
       services: servicesView().map(({ id, name, status, detail, lastCheck, uptime30d }) => ({ id, name, status, detail, lastCheck, uptime30d })),
       groups: groupsView(),
       alerts: alertsView().filter((a) => !a.resolvedAt).map(({ id, rule, ruleName, severity, subject, subjectKey, value, startedAt, resolvedAt, acknowledged }) => ({ id, rule, ruleName, severity, subject, subjectKey, value, startedAt, resolvedAt, acknowledged })),

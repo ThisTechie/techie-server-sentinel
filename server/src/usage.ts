@@ -6,7 +6,7 @@ import { ENV } from './config.ts'
 import type { Usage, UsageCount } from './types.ts'
 import { errMsg, fetchJson, log } from './util.ts'
 
-// Who is using the Host right now: players on AMP's game servers and Jellyfin viewers (spec §10).
+// Who is using the Host right now: players on AMP's game servers, and Jellyfin and Plex viewers (spec §10).
 
 const MAX_REPLY = 1_000_000
 /** The same rule as the backup service's Smart Delay. */
@@ -154,19 +154,55 @@ async function viewers(): Promise<UsageCount | null> {
   return viewersOf(await fetchJson<Session[]>(`${ENV.jellyfinUrl}/Sessions`, { headers: { Authorization: `MediaBrowser Token="${ENV.jellyfinKey}"` } }, 8000))
 }
 
+interface PlexSession {
+  sessionKey?: string
+  User?: { title?: string }
+  Player?: { state?: string }
+}
+
+/** When each paused Plex session was first seen paused, because Plex does not say. */
+let plexPaused = new Map<string, number>()
+
+export function plexViewersOf(reply: { MediaContainer?: { Metadata?: PlexSession[] } }, now = Date.now()): UsageCount {
+  if (!reply?.MediaContainer) throw new Error('unexpected reply from Plex')
+  // Plex leaves the list out when nothing is playing.
+  const sessions = reply.MediaContainer.Metadata ?? []
+  const paused = new Map<string, number>()
+  const on = sessions.filter((s) => {
+    if (s.Player?.state !== 'paused') return true
+    const key = s.sessionKey ?? ''
+    const since = plexPaused.get(key) ?? now
+    paused.set(key, since)
+    return now - since <= PAUSED_MS
+  })
+  plexPaused = paused
+  return { count: on.length, names: [...new Set(on.map((s) => s.User?.title).filter((n): n is string => !!n))] }
+}
+
+/** Undefined without a token. The token goes in a header, so that it is never part of an address in the log. */
+async function plexViewers(): Promise<UsageCount | undefined> {
+  if (!ENV.plexToken) return undefined
+  return plexViewersOf(await fetchJson(`${ENV.plexUrl}/status/sessions`, { headers: { Accept: 'application/json', 'X-Plex-Token': ENV.plexToken } }, 8000))
+}
+
+/** Null when neither could be read. One that could not be read must not hide people on the other. */
+const together = (...all: (UsageCount | null | undefined)[]) => {
+  const known = all.filter((c) => !!c)
+  return known.length ? known.reduce((n, c) => n + c.count, 0) : null
+}
+
 /** The backup service reads this for its Smart Delay, so it needs no AMP account of its own (ADR-0007). */
 const SHARED = path.join(path.dirname(ENV.dbPath), 'usage.json')
 
 export async function checkUsage(): Promise<void> {
-  const [on, watching] = await Promise.all([
-    servers(),
-    viewers().then(
-      (v) => (warnOnce('Jellyfin', null), v),
-      (e) => (warnOnce('Jellyfin', e), null),
-    ),
-  ])
-  state = { servers: on, amp: ampConfigured(), viewers: watching, checkedAt: Date.now() }
-  const shared = { players: on && on.reduce((n, s) => n + s.count, 0), streams: watching?.count ?? null, at: state.checkedAt }
+  const orNull = <T>(what: string, asked: Promise<T>) =>
+    asked.then(
+      (v) => (warnOnce(what, null), v),
+      (e) => (warnOnce(what, e), null),
+    )
+  const [on, watching, plex] = await Promise.all([servers(), orNull('Jellyfin', viewers()), orNull('Plex', plexViewers())])
+  state = { servers: on, amp: ampConfigured(), viewers: watching, plex, checkedAt: Date.now() }
+  const shared = { players: on && on.reduce((n, s) => n + s.count, 0), streams: together(watching, plex), at: state.checkedAt }
   fs.writeFileSync(`${SHARED}.tmp`, JSON.stringify(shared))
   fs.renameSync(`${SHARED}.tmp`, SHARED)
 }

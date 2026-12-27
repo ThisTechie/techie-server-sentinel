@@ -68,9 +68,15 @@ Sentinel follows Requests from Seerr through qBittorrent to Jellyfin, on the Med
 
 The first run with `SEERR_API_KEY` set marks every Request already decided as backlog: shown on the page, with no Alerts or messages.
 
-## Players
+## Who is on
 
-Overview shows whether anyone is watching Jellyfin or playing on an AMP server, and Backups can wait for them. AMP only tells a signed-in account, so create one for Sentinel:
+Overview shows whether anyone is watching Jellyfin or Plex or playing on an AMP server, and Backups can wait for them.
+
+**Jellyfin** uses the key from Media requests.
+
+**Plex** needs its token in `.env` as `PLEX_TOKEN`, then a restart of Sentinel. The server keeps its own in `Preferences.xml`, as `PlexOnlineToken`. Plex has no token that may only look: this one can do anything on the Plex server. Sentinel uses it only to ask the Host's own Plex who is watching, and never shows it. Without it, Plex is left out.
+
+**Players.** AMP only tells a signed-in account, so create one for Sentinel:
 
 1. In AMP, add a user such as `sentinel` with a password of its own and two-factor sign-in off. Under its permissions, All Instances, allow only Manage for each game server. Do the same for every server you add later.
 2. Put its name and password in `.env` as `AMP_USER` and `AMP_PASSWORD`, then restart Sentinel.
