@@ -18,6 +18,7 @@ import { publishKeys, remotePhones } from './remotePhones.ts'
 import { servicesView } from './services.ts'
 import { groupsView } from './snapshot.ts'
 import { volumesView } from './storage.ts'
+import { skipTvApp, startTvInstall, TvAppError, tvAppNews, TvInUse } from './tvApp.ts'
 import type { HistoryRange, MediaQuality } from './types.ts'
 import { rebootRequiredSince, updatesView } from './updates.ts'
 import { usageView } from './usage.ts'
@@ -47,6 +48,7 @@ async function view() {
       rebootRequiredSince: rebootRequiredSince(),
       recent: recentView(),
       app: appRelease(),
+      tvApp: tvAppNews(),
     },
     media: pending && { pending: pending.map(({ id, type, title, year, poster, seasons, requester, createdAt, size, missingProfiles }) => ({ id, type, title, year, poster, seasons, requester, createdAt, size, missingProfiles })) },
   }
@@ -135,6 +137,32 @@ const ACTIONS: Record<string, { needs: Strength; run(w: Wish): Answer | Promise<
       } catch (e) {
         if (e instanceof NeedsConfirmation) return { status: 409, body: { error: e.message, needsConfirmation: true } }
         if (e instanceof DecisionError) return no(409, e.message)
+        throw e
+      }
+    },
+  },
+  // Only the version on offer, and only on the Operator's TV.
+  tvInstall: {
+    needs: 'confirmed',
+    run: async (w) => {
+      try {
+        await startTvInstall(w.version, w.confirmed === true, 'the app')
+        return ok
+      } catch (e) {
+        if (e instanceof TvInUse) return { status: 409, body: { error: e.message, needsConfirmation: true } }
+        if (e instanceof TvAppError) return no(409, e.message)
+        throw e
+      }
+    },
+  },
+  tvSkip: {
+    needs: 'daily',
+    run: (w) => {
+      try {
+        skipTvApp(w.version)
+        return ok
+      } catch (e) {
+        if (e instanceof TvAppError) return no(409, e.message)
         throw e
       }
     },

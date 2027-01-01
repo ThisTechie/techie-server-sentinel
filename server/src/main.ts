@@ -15,6 +15,7 @@ import { startRemote } from './remote.ts'
 import { dueReports, markSent } from './reports.ts'
 import { runChecks } from './services.ts'
 import { refreshSmart, sampleVolumes } from './storage.ts'
+import { checkTvApp } from './tvApp.ts'
 import { checkDueSources } from './updates.ts'
 import { checkUsage } from './usage.ts'
 import { errMsg, every, fetchWithTimeout, lastDone, log } from './util.ts'
@@ -36,6 +37,7 @@ const jobs = [
   every(() => iv().publicSeconds * 1000, () => runChecks('public'), 'public address checks', 15_000),
   every(() => iv().funnelMinutes * 60_000, checkExposure, 'Funnel check', 0),
   every(() => 10 * 60_000, () => checkDueSources(), 'update checks', 30_000),
+  every(() => 10 * 60_000, () => checkTvApp(), 'TV App check', 40_000),
   every(() => 10 * 60_000, () => sampleVolumes(), 'volume sampling', 15_000),
   every(() => iv().smartHours * 3_600_000, async () => void ((await refreshSmart()) && remindAgain('drive_health')), 'drive health', 5000),
   every(() => 30_000, pollMedia, 'media requests', 4000),

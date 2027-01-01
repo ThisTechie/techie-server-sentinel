@@ -38,7 +38,7 @@ export type EditResult = 'ok' | 'gone' | 'retry'
 export interface Messenger {
   toChannel(channelId: string, p: Payload): Promise<SendResult>
   toUser(userId: string, p: Payload): Promise<SendResult>
-  edit(ref: MessageRef, p: Payload): Promise<EditResult>
+  edit(ref: Pick<MessageRef, 'channelId' | 'messageId'>, p: Payload): Promise<EditResult>
 }
 
 const BLUE = 0x7fa7c9

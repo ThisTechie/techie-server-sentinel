@@ -85,8 +85,9 @@ test('a paired phone sees what its app shows, and no more', async () => {
   const raw = request({ do: 'view' })
   const { status, body } = await ask(raw)
   assert.equal(status, 200)
-  assert.deepEqual(Object.keys(body.state).sort(), ['alerts', 'app', 'backupRunning', 'generatedAt', 'groups', 'homePc', 'maintenance', 'rebootRequiredSince', 'recent', 'services', 'snoozes', 'updates', 'usage', 'volumes'])
+  assert.deepEqual(Object.keys(body.state).sort(), ['alerts', 'app', 'backupRunning', 'generatedAt', 'groups', 'homePc', 'maintenance', 'rebootRequiredSince', 'recent', 'services', 'snoozes', 'tvApp', 'updates', 'usage', 'volumes'])
   assert.deepEqual(body.media, { pending: [] })
+  assert.equal(body.state.tvApp, null, 'no TV is set up')
   assert.ok(body.state.services.length)
   assert.deepEqual(Object.keys(body.state.services[0]).sort(), ['detail', 'id', 'lastCheck', 'name', 'status', 'uptime30d'])
   assert.equal(body.state.recent.series.cpu.length, 90)
@@ -151,13 +152,16 @@ test('a request works once, also after a restart, and only for a short time', as
 })
 
 test('waking, Requests and Maintenance need the screen lock', async () => {
-  for (const wish of [{ do: 'wake' }, { do: 'snoozeRule', rule: 'service_down', hours: 1 }, { do: 'maintenance', minutes: 30 }, { do: 'decide', request: 1, choice: '4k' }]) assert.equal((await ask(request(wish))).status, 403, wish.do)
+  for (const wish of [{ do: 'wake' }, { do: 'snoozeRule', rule: 'service_down', hours: 1 }, { do: 'maintenance', minutes: 30 }, { do: 'decide', request: 1, choice: '4k' }, { do: 'tvInstall', version: '3.3.0' }]) assert.equal((await ask(request(wish))).status, 403, wish.do)
   assert.equal(maintenance(), null)
   assert.equal((await ask(request({ do: 'maintenance', minutes: 30 }, { strength: 'confirmed' }))).status, 200)
   assert.ok(maintenance())
   assert.equal((await ask(request({ do: 'maintenance', minutes: 0 }, { strength: 'confirmed' }))).status, 200)
   assert.equal(maintenance(), null)
   assert.match((await ask(request({ do: 'wake' }, { strength: 'confirmed' }))).body.error, /No PC to wake/)
+  const tv = await ask(request({ do: 'tvInstall', version: '3.3.0', confirmed: true }, { strength: 'confirmed' }))
+  assert.deepEqual([tv.status, tv.body.error], [409, 'No TV is set up'])
+  assert.match((await ask(request({ do: 'tvSkip', version: '3.3.0' }))).body.error, /no longer on offer/)
   assert.equal((await ask(request({ do: 'decide', request: 1, choice: 'deny' }, { strength: 'confirmed' }))).status, 409)
 })
 
