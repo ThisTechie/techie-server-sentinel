@@ -69,6 +69,7 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 - **History:** Sentinel averages the live samples into one-minute buckets and keeps them in SQLite for 8 days, then as hourly averages and peaks for good, because Netdata keeps no per-thread CPU, per-app CPU or gluetun tunnel history.
   - A peak is the highest one-minute average within the hour, or the lowest for available memory and fan speed.
   - Hours are summed up as they end, and at start for any that are missing.
+- **For the app:** the state also holds the last 15 minutes of CPU, memory, network and temperatures as 10-second averages, with the current load, clock and fan speed. The newest point is the latest sample. `GET /api/recent` gives this alone, and the app asks for it every 2 seconds while its Overview is open. For its Metrics page, `GET /api/metrics?range=` gives everything the Dashboard's page shows for a range in one answer, and `GET /api/metrics/live` the last 15 minutes of every metric, again every 2 seconds.
 - **If Netdata is unreachable:** the Dashboard shows "No live metrics" and the *Netdata unreachable* Alert Rule fires.
 
 ## 4. Watched Services and Service Checks
@@ -245,7 +246,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 **Pages.** These match the approved mockup in `web/`:
 
 1. **Overview**
-   - **In use:** whether anyone is watching Jellyfin or playing on an AMP game server, how many and who. It is checked every 30 s, from Jellyfin's session list and AMP's own player count, which covers every game AMP can count. Names come from the server list, for Minecraft only. Without an AMP account, only Minecraft servers are checked, and the text says Minecraft. A stream paused for over 30 minutes doesn't count. What people watch is not shown. If either cannot be read, it says so instead of "Not in use". While a Backup runs, the same bar shows its step and progress.
+   - **In use:** whether anyone is watching Jellyfin or Plex or playing on an AMP game server, how many and who. It is checked every 30 s, from Jellyfin's and Plex's session lists and AMP's own player count, which covers every game AMP can count. Names come from the server list, for Minecraft only. Without an AMP account, only Minecraft servers are checked, and the text says Minecraft. Without a Plex token, Plex is not mentioned. A stream paused for over 30 minutes doesn't count; Plex doesn't say since when, so Sentinel counts from when it first saw the pause. What people watch is not shown. If any cannot be read, it says so instead of "Not in use". While a Backup runs, the same bar shows its step and progress.
    - The service **schematic**: the Host with its Service Groups and services, shown with Status lamps. gluetun and qbittorrent are drawn connected, to show that qbittorrent's traffic runs through gluetun.
    - Temperatures with sparklines, fan, Storage bars with the Fill Forecast, and live CPU, Memory and Network charts.
    - Firing Alerts, an Updates summary, and Host info.
@@ -475,11 +476,11 @@ The rating is cautious: it assumes the whole Request is on the disk at once, tho
 |---|---|
 | How often | Every 6 or 12 hours, every night, twice a week (Sunday and Thursday nights), once a week |
 | Start time, night | 04:00 and Sunday by default. A start before noon falls on the morning after the chosen night |
-| Smart delay | Waits while anyone is on a game server or watching Jellyfin, for 1 to 12 hours at most (4 by default) or with no limit. An overdue Backup still raises an Alert |
+| Smart delay | Waits while anyone is on a game server or watching Jellyfin or Plex, for 1 to 12 hours at most (4 by default) or with no limit. An overdue Backup still raises an Alert |
 | Pause | 1 to 30 days, or resume |
 | Back up now | Ignores a pause and the smart delay. Asks first if people are online |
 
-The service checks Jellyfin and Minecraft itself. Sentinel shares its own counts in `data/usage.json`, so players in other AMP games hold a Backup too.
+The service checks Jellyfin and Minecraft itself. Sentinel shares its own counts in `data/usage.json`, so players in other AMP games and people watching Plex hold a Backup too. The service takes the higher of the two counts, and ignores Sentinel's when it is over 3 minutes old. So while Sentinel is stopped, Plex does not hold a Backup.
 
 **Overdue** means no good Backup for 1 day (every 6 h), 1.5 days (12 h), 2 days (nightly), 5 days (twice a week) or 9 days (weekly). The service works out the time; a pause stops the clock.
 
@@ -525,10 +526,12 @@ phone ── Funnel :443/phone ── Gate (own user, no network) ── Unix so
 
 | Action | Signed with |
 |---|---|
-| `view`, `acknowledge`, `snooze` | either key |
-| `wake`, `decide`, `maintenance` | *confirmed*, which the phone releases only after its screen lock |
+| To read: `view`, `recent`, `live`, `metrics`, `services`, `media`, `alerts`, `older` | either key |
+| `acknowledge`, `snooze` (one subject), `unsnooze` | either key |
+| `wake`, `decide`, `maintenance`, `snoozeRule` (a whole Alert Rule) | *confirmed*, which the phone releases only after its screen lock |
 
-- `view` gives what the app shows and no more. Pending updates are only counted, so that nobody learns which security updates are missing.
+- `view` gives what the app shows and no more. Pending updates are only counted, so that nobody learns which security updates are missing. The last 15 minutes of metrics (§3) are included, and `recent` gives those alone.
+- The others that read each give one page of the Dashboard. There is none for Updates: the list, its commands and checking for more need the tailnet.
 - **Closing it.** Turning off Funnel for `/phone`, or stopping the Gate's socket, leaves the Dashboard and Alerts as they are.
 - **Removing a phone**, in Settings, Phones, or in the app, takes effect at once.
 

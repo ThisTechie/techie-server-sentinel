@@ -2,60 +2,105 @@
 // signature already. It is checked again here, because the Gate is the part that could be broken into.
 import fs from 'node:fs'
 import http from 'node:http'
-import { acknowledge, alertsView, snoozeAlert } from './alerts.ts'
+import { acknowledge, alertsView, olderAlerts, snooze, snoozeAlert, snoozesView, unsnooze } from './alerts.ts'
 import { appRelease } from './appRelease.ts'
+import { backupRunning } from './backup.ts'
 import { ENV } from './config.ts'
 import { db } from './db.ts'
 import { isGenuine, MAX_REQUEST, parseRequest, type Strength } from './gate.ts'
+import { RANGE_SECONDS } from './history.ts'
 import { homePc, startWake, WakeError } from './homePc.ts'
 import { endMaintenance, maintenance, MAX_MINUTES, startMaintenance } from './maintenance.ts'
 import { DecisionError, decide, mediaConfigured, mediaView, NeedsConfirmation, PROFILES } from './media.ts'
 import { seal } from './phone.ts'
+import { liveView, metricsView, recentView } from './recent.ts'
 import { publishKeys, remotePhones } from './remotePhones.ts'
 import { servicesView } from './services.ts'
 import { groupsView } from './snapshot.ts'
 import { volumesView } from './storage.ts'
-import type { MediaQuality } from './types.ts'
+import type { HistoryRange, MediaQuality } from './types.ts'
 import { rebootRequiredSince, updatesView } from './updates.ts'
+import { usageView } from './usage.ts'
 import { errMsg, log } from './util.ts'
 
 type Answer = { status: number; body: unknown }
 const ok: Answer = { status: 200, body: { ok: true } }
 const no = (status: number, error: string): Answer => ({ status, body: { error } })
 
-/** Only what the app shows. Which updates are missing, for one, stays on the tailnet. */
+/** Only what the app's Overview shows. Which updates are missing, for one, stays on the tailnet. */
 async function view() {
   // Null when the media apps could not be asked, so that the app keeps what it had.
   const pending = mediaConfigured() ? ((await mediaView().catch(() => null))?.pending ?? null) : []
   return {
     state: {
       generatedAt: Date.now(),
-      services: servicesView().map(({ id, name, status, detail }) => ({ id, name, status, detail })),
+      usage: usageView(),
+      backupRunning: backupRunning(),
+      services: servicesView().map(({ id, name, status, detail, lastCheck, uptime30d }) => ({ id, name, status, detail, lastCheck, uptime30d })),
       groups: groupsView(),
-      alerts: alertsView().filter((a) => !a.resolvedAt).map(({ id, ruleName, severity, subject, value, startedAt, resolvedAt, acknowledged }) => ({ id, ruleName, severity, subject, value, startedAt, resolvedAt, acknowledged })),
+      alerts: alertsView().filter((a) => !a.resolvedAt).map(({ id, rule, ruleName, severity, subject, subjectKey, value, startedAt, resolvedAt, acknowledged }) => ({ id, rule, ruleName, severity, subject, subjectKey, value, startedAt, resolvedAt, acknowledged })),
+      snoozes: snoozesView(),
       maintenance: maintenance(),
       homePc: homePc(),
       volumes: volumesView().map(({ name, sizeGb, freeGb, fullInDays, staleSince, warnPct, warnGb }) => ({ name, sizeGb, freeGb, fullInDays, staleSince, warnPct, warnGb })),
       updates: updatesView().updates.map((u) => ({ security: u.security })),
       rebootRequiredSince: rebootRequiredSince(),
+      recent: recentView(),
       app: appRelease(),
     },
-    media: pending && { pending: pending.map(({ id, title, year, requester, size, missingProfiles }) => ({ id, title, year, requester, size, missingProfiles })) },
+    media: pending && { pending: pending.map(({ id, type, title, year, poster, seasons, requester, createdAt, size, missingProfiles }) => ({ id, type, title, year, poster, seasons, requester, createdAt, size, missingProfiles })) },
   }
+}
+
+/** The app's other pages, as the Dashboard has them. There is none for updates, which are only counted here. */
+const PAGES: Record<string, (w: Wish) => unknown> = {
+  view,
+  // The charts alone, which the app asks for much more often than the rest.
+  recent: recentView,
+  live: liveView,
+  metrics: (w) => (typeof w.range === 'string' && Object.hasOwn(RANGE_SECONDS, w.range) ? metricsView(w.range as HistoryRange) : null),
+  services: () => ({ services: servicesView(), groups: groupsView() }),
+  media: mediaView,
+  alerts: () => ({ alerts: alertsView(), snoozes: snoozesView(), maintenance: maintenance() }),
+  older: (w) => (whole(w.before) && whole(w.id) ? olderAlerts(w.before, w.id) : null),
 }
 
 type Wish = Record<string, unknown>
 const whole = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0
+/** When a snooze of this many hours ends, or null. Two days covers "until tomorrow at 9:00". */
+const until = (hours: unknown) => (typeof hours === 'number' && hours >= 0.25 && hours <= 48 ? Date.now() + hours * 3_600_000 : null)
 
-/** Everything a phone can do, and what has to have signed it. */
+/** Everything a phone can do besides look, and what has to have signed it. */
 const ACTIONS: Record<string, { needs: Strength; run(w: Wish): Answer | Promise<Answer> }> = {
-  view: { needs: 'daily', run: async () => ({ status: 200, body: await view() }) },
   acknowledge: { needs: 'daily', run: (w) => (whole(w.alert) && acknowledge(w.alert) ? ok : no(404, 'No such Alert')) },
   snooze: {
     needs: 'daily',
     run: (w) => {
-      if (!whole(w.hours) || w.hours < 1 || w.hours > 24) return no(400, 'Invalid duration')
-      return whole(w.alert) && snoozeAlert(w.alert, Date.now() + w.hours * 3_600_000) ? ok : no(404, 'No such Alert')
+      const end = until(w.hours)
+      if (!end) return no(400, 'Invalid duration')
+      return whole(w.alert) && snoozeAlert(w.alert, end) ? ok : no(404, 'No such Alert')
+    },
+  },
+  // This can hide what has not happened yet, on anything the rule covers.
+  snoozeRule: {
+    needs: 'confirmed',
+    run: (w) => {
+      const end = until(w.hours)
+      if (!end) return no(400, 'Invalid duration')
+      try {
+        snooze(String(w.rule), end)
+        return ok
+      } catch (e) {
+        return no(400, errMsg(e))
+      }
+    },
+  },
+  unsnooze: {
+    needs: 'daily',
+    run: (w) => {
+      if (typeof w.rule !== 'string' || (w.subject !== undefined && typeof w.subject !== 'string')) return no(400, 'Invalid snooze')
+      unsnooze(w.rule, w.subject)
+      return ok
     },
   },
   maintenance: {
@@ -83,8 +128,9 @@ const ACTIONS: Record<string, { needs: Strength; run(w: Wish): Answer | Promise<
     needs: 'confirmed',
     run: async (w) => {
       if (!whole(w.request) || typeof w.choice !== 'string' || (w.choice !== 'deny' && !Object.hasOwn(PROFILES, w.choice))) return no(400, 'Invalid choice')
+      if (w.reason !== undefined && (typeof w.reason !== 'string' || w.reason.length > 300)) return no(400, 'Invalid reason')
       try {
-        await decide(w.request, w.choice as MediaQuality | 'deny', { confirmed: w.confirmed === true })
+        await decide(w.request, w.choice as MediaQuality | 'deny', { reason: w.reason, confirmed: w.confirmed === true })
         return ok
       } catch (e) {
         if (e instanceof NeedsConfirmation) return { status: 409, body: { error: e.message, needsConfirmation: true } }
@@ -118,13 +164,17 @@ export async function answer(raw: Buffer, now = Date.now()): Promise<string | nu
   db.prepare('DELETE FROM remote_used WHERE until < ?').run(now)
   if (!db.prepare('INSERT OR IGNORE INTO remote_used (id, until) VALUES (?, ?)').run(once, w.at + 2 * WINDOW_MS).changes) return null
 
-  const action = typeof w.do === 'string' && Object.hasOwn(ACTIONS, w.do) ? ACTIONS[w.do] : null
-  if (!action) return reply(no(404, 'Sentinel does not know how to do that. It may need an update.'))
-  if (action.needs === 'confirmed' && r.strength !== 'confirmed') return reply(no(403, "Confirm this with the phone's screen lock"))
+  const named = <T>(all: Record<string, T>) => (typeof w.do === 'string' && Object.hasOwn(all, w.do) ? all[w.do] : null)
+  const page = named(PAGES)
+  const action = named(ACTIONS)
+  if (!page && !action) return reply(no(404, 'Sentinel does not know how to do that. It may need an update.'))
+  if (action?.needs === 'confirmed' && r.strength !== 'confirmed') return reply(no(403, "Confirm this with the phone's screen lock"))
   db.prepare('UPDATE remote_phones SET last_used_at = ? WHERE id = ?').run(now, phone.id)
-  if (w.do !== 'view') log.info(`${phone.name}, through the Gate: ${w.do}`)
+  if (action) log.info(`${phone.name}, through the Gate: ${w.do}`)
   try {
-    return reply(await action.run(w))
+    if (action) return reply(await action.run(w))
+    const body = await page!(w)
+    return reply(body ? { status: 200, body } : no(400, 'Invalid request'))
   } catch (e) {
     log.error(`Through the Gate, ${w.do} failed:`, e)
     return reply(no(500, 'Internal error'))

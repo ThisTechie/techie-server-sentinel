@@ -40,8 +40,13 @@ export interface SeerrTitle {
   externalIds?: { tvdbId?: number | null }
 }
 
-const seerr = <R>(path: string, init: RequestInit = {}) =>
-  fetchJson<R>(`${ENV.seerrUrl}/api/v1${path}`, { ...init, headers: { 'X-Api-Key': ENV.seerrKey, ...(init.body ? { 'Content-Type': 'application/json' } : {}) } }, T)
+async function seerr<R>(path: string, init: RequestInit = {}): Promise<R> {
+  const r = await fetchWithTimeout(`${ENV.seerrUrl}/api/v1${path}`, { ...init, headers: { 'X-Api-Key': ENV.seerrKey, ...(init.body ? { 'Content-Type': 'application/json' } : {}) } }, T)
+  if (r.ok) return (await r.json()) as R
+  // Seerr says what it did not like, which the status alone does not.
+  const said = ((await r.json().catch(() => null)) as { message?: unknown } | null)?.message
+  throw new Error(`HTTP ${r.status} from Seerr${typeof said === 'string' ? `: ${said.slice(0, 200)}` : ''}`)
+}
 
 export async function seerrRequests(): Promise<SeerrRequest[]> {
   const out: SeerrRequest[] = []
@@ -74,6 +79,7 @@ export async function seerrUsers(): Promise<{ id: number; name: string }[]> {
 /**
  * Sentinel's only write to the media stack. Setting the quality is a full update, so it repeats
  * every field Seerr would otherwise clear, and the approval is sent only once Seerr confirms it.
+ * A field that is not set is left out: Seerr sends null for it, but answers 400 when it gets null back.
  */
 export async function seerrDecide(req: SeerrRequest, decision: { approve: { profileId: number } } | 'deny'): Promise<void> {
   if (decision === 'deny') {
@@ -87,10 +93,10 @@ export async function seerrDecide(req: SeerrRequest, decision: { approve: { prof
       body: JSON.stringify({
         mediaType: req.type,
         is4k: req.is4k,
-        serverId: req.serverId,
+        serverId: req.serverId ?? undefined,
         profileId,
-        rootFolder: req.rootFolder,
-        languageProfileId: req.languageProfileId,
+        rootFolder: req.rootFolder ?? undefined,
+        languageProfileId: req.languageProfileId ?? undefined,
         tags: req.tags ?? undefined,
         seasons: req.type === 'tv' ? (req.seasons ?? []).map((s) => s.seasonNumber) : undefined,
       }),

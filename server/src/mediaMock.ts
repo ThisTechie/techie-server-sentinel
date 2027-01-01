@@ -35,6 +35,8 @@ export function mockState() {
     broken: new Set<string>(),
     /** Seerr accepts the update but keeps its own quality. */
     ignoreProfile: false,
+    /** What Seerr says when it refuses a change. */
+    refuse: '',
     writes: [] as string[],
   }
 }
@@ -64,7 +66,11 @@ export async function startMock(s: MockState): Promise<{ url(app: string): strin
         if (m[2]) Object.assign(r, { status: m[2] === 'approve' ? 2 : 3, updatedAt: new Date().toISOString() })
         if (req.method === 'PUT') {
           const b = JSON.parse(body)
-          // Like Seerr, a field left out is cleared.
+          // Like Seerr, null is not taken for a number or a text.
+          const bad = ['serverId', 'profileId', 'rootFolder', 'languageProfileId', 'tags'].find((k) => b[k] === null)
+          if (s.refuse) return send({ message: s.refuse }, 400)
+          if (bad) return send({ message: `request.body.${bad} must not be null` }, 400)
+          // Nor is a field left out kept.
           Object.assign(r, { serverId: b.serverId, rootFolder: b.rootFolder, tags: b.tags, languageProfileId: b.languageProfileId })
           if (!s.ignoreProfile) r.profileId = b.profileId
           if (r.type === 'tv') r.seasons = b.seasons.map((n: number) => ({ seasonNumber: n }))

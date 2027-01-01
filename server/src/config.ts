@@ -63,6 +63,9 @@ export const ENV = {
   qbitPassword: env('QBITTORRENT_PASSWORD'),
   jellyfinUrl: env('JELLYFIN_URL', 'http://127.0.0.1:8096'),
   jellyfinKey: env('JELLYFIN_API_KEY'),
+  /** Plex has no token that may only look, so this is used for its list of sessions and nothing else. */
+  plexUrl: env('PLEX_URL', 'http://127.0.0.1:32400'),
+  plexToken: env('PLEX_TOKEN'),
   /** AMP's panel, and an account that may only view its instances. */
   ampUrl: env('AMP_URL', 'http://127.0.0.1:8080').replace(/\/+$/, ''),
   ampUser: env('AMP_USER'),

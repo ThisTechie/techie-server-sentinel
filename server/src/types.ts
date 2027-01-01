@@ -156,7 +156,10 @@ export interface Usage {
   servers: ({ name: string } & UsageCount)[] | null
   /** False when Sentinel has no AMP account, so it can only ask Minecraft servers. */
   amp: boolean
+  /** People watching Jellyfin. */
   viewers: UsageCount | null
+  /** People watching Plex. Missing when Sentinel has no Plex token. */
+  plex?: UsageCount | null
   checkedAt: number | null
 }
 
@@ -201,6 +204,7 @@ export interface Snapshot {
   exposures: Exposure[]
   sensors: SensorInfo[]
   netdataOk: boolean
+  recent: Recent
   /** When the oldest hourly metrics are from. */
   historyFrom: number | null
   discord: { connected: boolean; guildName: string | null }
@@ -253,6 +257,22 @@ export interface LiveSample {
   load: [number, number, number]
 }
 
+/** The last 15 minutes of the main metrics, for the app. */
+export interface Recent {
+  /** Seconds that each point is the average of. The newest is the latest sample instead. */
+  step: number
+  /** When the last step ends, in unix seconds. */
+  until: number
+  /** When this was read, in unix seconds. */
+  at: number
+  /** GiB. */
+  memTotal: number
+  /** Oldest first, and null where nothing was read. */
+  series: Record<'cpu' | 'memUsed' | 'memCached' | 'netLanIn' | 'netVpnIn' | 'netTsOut' | 'tPkg' | 'tNvme' | 'tMem' | 'tAmbient', (number | null)[]>
+  /** Null when Netdata cannot be reached. */
+  now: { load: [number, number, number]; clock: number; fanRpm: number | null; fanPwm: number | null } | null
+}
+
 export type HistoryRange = '15m' | '1h' | '6h' | '24h' | '7d' | '30d' | '90d' | '1y' | 'all'
 
 /** Column-oriented history: `t` in unix seconds plus one array per series key. */
@@ -261,6 +281,26 @@ export interface History {
   series: Record<string, (number | null)[]>
   /** Over 7 days: the highest one-minute average within each point, or the lowest where low is what matters. */
   peaks?: Record<string, (number | null)[]>
+}
+
+/** Every metric over the last 15 minutes, in the same steps as `Recent`. */
+export interface LiveMetrics extends History {
+  step: number
+  until: number
+  at: number
+}
+
+/** All that the app's Metrics page shows. The steps are there only for `15m`. */
+export interface MetricsView extends History, Partial<Pick<LiveMetrics, 'step' | 'until' | 'at'>> {
+  /** GiB. */
+  memTotal: number
+  /** Where the CPU temperature Alert Rules begin, in °C. */
+  limits: { warn: number | null; crit: number | null }
+  /** When the oldest hourly metrics are from. */
+  historyFrom: number | null
+  space: SpaceHistory
+  smart: Smart
+  containers: Container[]
 }
 
 /** Free space in GB. Ranges under a day show the last 24 hours. */
