@@ -95,7 +95,7 @@ Wake on LAN does not cross routers, so the Host must be on the same network as t
 
 ## TV
 
-Sentinel can tell you about new versions of [Moonfin](https://github.com/Moonfin-Client/Smart-TV) for a Samsung TV (2017 or later), and install them when you press a button ([spec §22](docs/spec.md)).
+Sentinel can tell you about new versions of [Moonfin](https://github.com/Moonfin-Client/Smart-TV) for a Samsung TV (2017 or later), and install them when you press a button ([spec §22](docs/spec.md)). It needs `unzip` on the Host, to check each package (`sudo apt install unzip`).
 
 1. On the TV, open Apps, press 1 2 3 4 5, turn Developer mode on, enter the Host's address, and restart the TV.
 2. Reserve the TV's address in your router, then set it as `SENTINEL_TV_HOST` in `.env` and restart Sentinel.

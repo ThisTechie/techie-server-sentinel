@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -21,7 +22,7 @@ const tv = {
   t: 1_800_000_000_000, has: '3.2.0' as string | null, latest: '3.2.0', power: 'on' as TvPower, playing: null as string | null, asked: 0, prepared: [] as string[],
   /** Holds an install until the test lets it finish. */
   gate: Promise.resolve(),
-  fail: '' as '' | 'latest' | 'prepare' | 'install',
+  fail: '' as '' | 'latest' | 'prepare' | 'install' | 'silent',
 }
 const io: TvIo = {
   now: () => tv.t,
@@ -29,7 +30,7 @@ const io: TvIo = {
   prepare: async (r) => { if (tv.fail === 'prepare') throw new Error('bad checksum'); tv.prepared.push(r.version) },
   power: async () => tv.power,
   installed: async () => tv.has,
-  install: async (r) => { await tv.gate; if (tv.fail === 'install') throw new Error('the TV is out of space.'); return (tv.has = r.version) },
+  install: async (r) => { await tv.gate; if (tv.fail === 'install') throw new Error('the TV is out of space.'); if (tv.fail === 'silent') return undefined; return (tv.has = r.version) },
   playing: async () => tv.playing,
 }
 const check = (force = false) => checkTvApp(force, io)
@@ -191,6 +192,64 @@ test('a failed install keeps the offer, and a TV that refuses installs is explai
   assert.match(await (await startTvInstall('3.4.0', false, 'the Dashboard', io)).done, /Developer mode/)
   const p = tvAppPayload(tvAppView()!, '3.3.5', false)
   assert.equal(p.components.length, 0, 'an old message has no buttons left')
+})
+
+test('a TV that takes the package but does not answer is asked again, and the result put right', async () => {
+  const install = async () => (await startTvInstall('3.4.0', false, 'the app', io)).done
+  for (const [has, ok, says] of [['3.3.0', false, /reports version 3\.3\.0/], ['3.4.0', true, /3\.4\.0 is installed/]] as const) {
+    Object.assign(tv, { power: 'on', fail: 'silent' })
+    assert.match(await install(), /didn't say which version/)
+    assert.equal(tvAppView()!.install!.ok, null)
+    assert.ok(tvAppView()!.install!.endedAt, 'it is not under way')
+    tv.has = has
+    tv.t += 600_000
+    await check()
+    assert.equal(tvAppView()!.install!.ok, ok)
+    assert.match(tvAppView()!.install!.message, says)
+  }
+})
+
+test('skipping a version after a failed try leaves nothing to show', async () => {
+  Object.assign(tv, { latest: '3.5.0', fail: 'install' })
+  await check(true)
+  await (await startTvInstall('3.5.0', false, 'the app', io)).done
+  assert.equal(tvAppNews()!.install!.ok, false)
+  skipTvApp('3.5.0')
+  assert.equal(tvAppNews(), null)
+  unskipTvApp()
+})
+
+test('an install waits for a check that is under way', async () => {
+  Object.assign(tv, { latest: '3.6.0', fail: '', prepared: [] })
+  let answer = () => {}
+  const held = new Promise<void>((r) => (answer = r))
+  const checking = checkTvApp(true, { ...io, latest: async () => (await held, io.latest()) })
+  await new Promise((r) => setTimeout(r, 10))
+  const { done } = await startTvInstall('3.5.0', false, 'the app', { ...io, install: async (r) => (tv.prepared.push(`installs ${r.version}`), io.install(r)) })
+  answer()
+  assert.match(await done, /3\.5\.0 is installed/)
+  await checking
+  assert.deepEqual(tv.prepared, ['3.6.0', '3.5.0', 'installs 3.5.0'])
+})
+
+test('a Host without unzip is told so', async () => {
+  const body = Buffer.from('a package')
+  const name = 'Moonfin_Tizen_Regular_v4.0.0.wgt'
+  const real = { fetch: globalThis.fetch, path: process.env.PATH }
+  globalThis.fetch = (async (url: string) => {
+    if (url.includes('api.github.com')) return Response.json(github('4.0.0', asset(name, { digest: `sha256:${createHash('sha256').update(body).digest('hex')}` })))
+    if (url.endsWith(name)) return new Response(body)
+    throw new Error('the TV is off')
+  }) as typeof fetch
+  process.env.PATH = ''
+  try {
+    await checkTvApp(true)
+  } finally {
+    globalThis.fetch = real.fetch
+    process.env.PATH = real.path
+  }
+  assert.match(tvAppView()!.error!, /unzip is not installed/)
+  assert.notEqual(tvAppView()!.offered, '4.0.0')
 })
 
 test('nothing is offered when the app is not on the TV', async () => {

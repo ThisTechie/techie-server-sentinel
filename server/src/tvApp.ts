@@ -43,8 +43,8 @@ export interface TvIo {
   power(): Promise<TvPower>
   /** The version on the TV, or null when the app is not on it. */
   installed(): Promise<string | null>
-  /** Installs the prepared package, and gives the version then on the TV. */
-  install(r: Release): Promise<string | null>
+  /** Installs the prepared package, and gives the version then on the TV. Undefined when the TV took it but did not say. */
+  install(r: Release): Promise<string | null | undefined>
   /** What the TV is playing from the Host, such as "Jellyfin", or null. */
   playing(): Promise<string | null>
   now(): number
@@ -126,6 +126,8 @@ export function skipTvApp(version: unknown): void {
   if (installing && !installing.endedAt) throw new TvAppError('It is being installed already')
   if (typeof version !== 'string' || offered()?.version !== version) throw new TvAppError('That version is no longer on offer')
   log.info(`TV App: ${TV_APP} ${version} skipped`)
+  // How an earlier try went no longer matters.
+  if (installing?.version === version) installing = null
   changed({ skipped: version })
 }
 
@@ -136,24 +138,29 @@ export function unskipTvApp(): void {
 
 // ---------- checking ----------
 
-/** One conversation with the TV at a time. */
-let asking: Promise<void> | null = null
+/** How an install went, by what the TV then has. */
+const outcome = (wanted: string, has: string | null) =>
+  has === wanted
+    ? { ok: true, message: `${TV_APP} ${wanted} is installed.` }
+    : { ok: false, message: `The TV took the package, but reports ${has ? `version ${has}` : `that ${TV_APP} is missing`}.` }
+
 let readFailedAt = 0
 
 /** Asks the TV which version it has. Does nothing while it is off, as what was last seen still holds. */
-function readInstalled(io: TvIo): Promise<void> {
-  asking ??= (async () => {
-    try {
-      if ((await io.power()) !== 'on') return
-      const version = await io.installed()
-      readFailedAt = 0
-      changed({ installed: { version, at: io.now() }, askAgain: false })
-    } catch (e) {
-      readFailedAt = io.now()
-      log.warn('TV App: the installed version could not be read:', errMsg(e))
+async function readInstalled(io: TvIo): Promise<void> {
+  try {
+    if ((await io.power()) !== 'on') return
+    const version = await io.installed()
+    readFailedAt = 0
+    // The last install may have got through after all, or not.
+    if (installing?.endedAt && !installing.ok && (installing.ok === null || installing.version === version)) {
+      installing = { ...installing, endedAt: io.now(), ...outcome(installing.version, version) }
     }
-  })().finally(() => (asking = null))
-  return asking
+    changed({ installed: { version, at: io.now() }, askAgain: false })
+  } catch (e) {
+    readFailedAt = io.now()
+    log.warn('TV App: the installed version could not be read:', errMsg(e))
+  }
 }
 
 let checking: Promise<void> | null = null
@@ -225,15 +232,16 @@ export async function startTvInstall(version: unknown, confirmed: boolean, from:
   installing = now
   log.info(`TV App: installing ${TV_APP} ${r.version}, started from ${from}`)
   changed()
-  const end = (ok: boolean, message: string) => {
+  const end = (ok: boolean | null, message: string) => {
     installing = { ...now, endedAt: io.now(), ok, message }
-    log[ok ? 'info' : 'warn'](`TV App: ${message}`)
+    log[ok === false ? 'warn' : 'info'](`TV App: ${message}`)
     changed()
     return message
   }
   const attempt = async () => {
     try {
-      await asking
+      // A check may be talking to the TV, or replacing the package. None starts while this runs.
+      await checking
       const power = await io.power()
       if (power === 'off') return end(false, 'The TV is off. Turn it on, then try again.')
       if (power === 'closed') return end(false, "The TV doesn't accept installs. Turn on Developer mode in its Apps, with this server's address, restart the TV, then try again.")
@@ -242,9 +250,10 @@ export async function startTvInstall(version: unknown, confirmed: boolean, from:
       state.askAgain = true
       kvSet(KEY, state)
       const on = await io.install(r)
+      if (on === undefined) return end(null, `The TV took ${TV_APP} ${r.version}, but didn't say which version it has now. Sentinel will ask it again.`)
       Object.assign(state, { installed: { version: on, at: io.now() }, askAgain: false })
-      if (on !== r.version) return end(false, `The TV took the package, but reports ${on ? `version ${on}` : `that ${TV_APP} is missing`}.`)
-      return end(true, `${TV_APP} ${r.version} is installed.`)
+      const { ok, message } = outcome(r.version, on)
+      return end(ok, message)
     } catch (e) {
       return end(false, `${TV_APP} ${r.version} was not installed: ${errMsg(e)}`)
     }
@@ -293,7 +302,9 @@ async function prepare(r: Release): Promise<void> {
   if (sha256(body) !== r.sha256) throw new Error("The download doesn't match its checksum")
   const tmp = `${file}.tmp`
   fs.writeFileSync(tmp, body)
-  const w = parseWidget((await run('unzip', ['-p', tmp, 'config.xml'], 10_000)).stdout)
+  const unzip = await run('unzip', ['-p', tmp, 'config.xml'], 10_000)
+  if (unzip.code === null && !unzip.timedOut) throw new Error('The package could not be checked, because unzip is not installed on the Host')
+  const w = parseWidget(unzip.stdout)
   if (w.id !== APP_ID || w.version !== r.version) {
     fs.rmSync(tmp)
     throw new Error(`The package is not ${TV_APP} ${r.version}`)
@@ -368,7 +379,10 @@ tizen install -n Moonfin.wgt -s "$1:${DEV_PORT}" || exit 1
 echo INSTALL-DONE
 sdb shell 0 vd_applist`
 
-/** Runs Samsung's tools in a container that ends by itself, even if Sentinel stops. */
+/**
+ * Runs Samsung's tools in a container that ends by itself, even if Sentinel stops. `--mount` refuses a path that is
+ * not there, where `-v` would leave a folder of root's in its place.
+ */
 async function tools(script: string, seconds: number, mounts: string[] = []): Promise<string> {
   if ((await run('docker', ['image', 'inspect', TOOLS], 10_000)).code !== 0) {
     log.info('TV App: downloading the install tools (2.7 GB)')
@@ -377,20 +391,25 @@ async function tools(script: string, seconds: number, mounts: string[] = []): Pr
   }
   const r = await run(
     'docker',
-    ['run', '--rm', '--pull', 'never', '--ulimit', 'nofile=1024:65536', ...mounts.flatMap((m) => ['-v', m]), '--entrypoint', 'timeout', TOOLS, '-k', '5', String(seconds), 'bash', '-c', script, 'tv', ENV.tvHost],
+    ['run', '--rm', '--pull', 'never', '--ulimit', 'nofile=1024:65536', ...mounts.flatMap((m) => ['--mount', `type=bind,${m}`]), '--entrypoint', 'timeout', TOOLS, '-k', '5', String(seconds), 'bash', '-c', script, 'tv', ENV.tvHost],
     (seconds + 30) * 1000,
   )
   if (r.timedOut || r.code === 124 || r.code === 137) throw new Error('the TV took too long to answer')
   return `${r.stdout}\n${r.stderr}`.replace(/\r/g, '')
 }
 
-async function install(r: Release): Promise<string | null> {
+async function install(r: Release): Promise<string | null | undefined> {
   const signing = path.join(ENV.tvDir, 'signing')
   fs.mkdirSync(signing, { recursive: true, mode: 0o700 })
-  const out = await tools(INSTALL, 240, [`${fileOf(r)}:/package.wgt:ro`, `${signing}:/signing`])
+  const out = await tools(INSTALL, 240, [`src=${fileOf(r)},dst=/package.wgt,readonly`, `src=${signing},dst=/signing`])
   const [before, after] = out.split('INSTALL-DONE')
   if (after === undefined || !/successfully installed/i.test(before)) throw new Error(installProblem(out))
-  return versionIn(after)
+  try {
+    return versionIn(after)
+  } catch {
+    // It is installed, so a TV that is slow to answer must not make this a failure.
+    return tools(LIST, 40).then(versionIn).catch(() => undefined)
+  }
 }
 
 async function playing(): Promise<string | null> {

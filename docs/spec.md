@@ -562,7 +562,7 @@ Optional. Moonfin on the Operator's Samsung TV, set with `SENTINEL_TV_HOST` in `
 
 1. The confirmation warns if the TV is playing something from Jellyfin or Plex. Other apps cannot be seen, and it says so.
 2. If the TV is off or not in Developer mode, it says that and stops. The Offer stays.
-3. The package is signed and sent to the TV, and the TV is asked which version it now has. Only the right answer counts as installed.
+3. The package is signed and sent to the TV, and the TV is asked which version it now has. Only the right answer counts as installed. If the TV took the package but does not answer, that is what is shown, and it is asked again within 10 minutes while it is on.
 4. The message and the page show the result. Known failures, such as a full TV, are explained.
 
 One install runs at a time. If Sentinel restarts halfway, the install itself goes on, and the TV is asked for its version afterwards.

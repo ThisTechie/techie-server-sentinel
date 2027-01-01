@@ -187,7 +187,7 @@ export interface TvAppInstall {
   version: string
   startedAt: number
   endedAt: number | null
-  /** Null while it is under way. */
+  /** Null while it is under way, and when it ended without the TV saying which version it has. */
   ok: boolean | null
   message: string
 }
