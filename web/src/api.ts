@@ -16,6 +16,8 @@ import type {
   Snapshot,
   SpaceHistory,
   Status,
+  TvAppInterval,
+  TvAppView,
   WatchedService,
 } from '../../server/src/types'
 
@@ -64,6 +66,11 @@ export const api = {
   saveSettings: (s: Settings, revision: string) => call<SettingsPayload>('PUT', '/api/settings', s, { 'If-Match': revision }).then((p) => (refreshState(), p)),
   reportNow: (kind: 'daily' | 'weekly') => call<{ sent: boolean }>('POST', `/api/reports/${kind}`),
   checkUpdates: () => call('POST', '/api/updates/check'),
+  tvApp: () => call<TvAppView | null>('GET', '/api/tv-app'),
+  tvAppInterval: (interval: TvAppInterval) => call<TvAppView>('PUT', '/api/tv-app', { interval }),
+  installTvApp: (version: string, confirmed: boolean) => call<TvAppView>('POST', '/api/tv-app/install', { version, confirmed }),
+  skipTvApp: (version: string) => call<TvAppView>('POST', '/api/tv-app/skip', { version }),
+  unskipTvApp: () => call<TvAppView>('DELETE', '/api/tv-app/skip'),
   media: () => call<MediaView>('GET', '/api/media'),
   decide: (id: number, choice: MediaQuality | 'deny', opts: { reason?: string; confirmed?: boolean } = {}) => call('POST', `/api/media/requests/${id}/decide`, { choice, ...opts }),
   requesters: () => call<MediaRequester[]>('GET', '/api/media/requesters'),

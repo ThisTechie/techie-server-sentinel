@@ -181,6 +181,35 @@ export interface HomePc {
   wake: HomePcWake | null
 }
 
+export type TvAppInterval = 'daily' | 'weekly' | 'biweekly' | 'monthly'
+
+export interface TvAppInstall {
+  version: string
+  startedAt: number
+  endedAt: number | null
+  /** Null while it is under way. */
+  ok: boolean | null
+  message: string
+}
+
+/** The app Sentinel can update on the Operator's TV (docs/spec.md §22). */
+export interface TvAppView {
+  name: string
+  interval: TvAppInterval
+  /** The last check that worked. `error` says why a later one did not. */
+  checkedAt: number | null
+  error: string | null
+  /** As last seen, because the TV is often off. `version` is null when the app was not on it. */
+  installed: { version: string | null; at: number } | null
+  latest: { version: string; publishedAt: number; notes: string } | null
+  /** The version that can be installed now. */
+  offered: string | null
+  /** The latest version, when the Operator skipped it. */
+  skipped: string | null
+  /** The install under way, or the last one since Sentinel started. */
+  install: TvAppInstall | null
+}
+
 export interface Snapshot {
   generatedAt: number
   usage: Usage
@@ -210,6 +239,8 @@ export interface Snapshot {
   discord: { connected: boolean; guildName: string | null }
   /** The version of the Android app on offer, whatever the phones have. */
   app: AppRelease | null
+  /** Null when no TV is set up. */
+  tvApp: TvAppView | null
 }
 
 export interface AppRelease {
