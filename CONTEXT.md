@@ -203,6 +203,16 @@ _Avoid_: Down (a Watched Service's Status), offline
 One confirmed attempt by the Operator to bring the Home PC to Awake. It succeeds when the Home PC goes from not Awake to Awake, and otherwise ends without a result after a set time. If the Home PC already looked Awake, the result cannot be known. Only one can be in progress, wherever it was started.
 _Avoid_: Boot, start, power on, ping
 
+### TV
+
+**TV App**:
+Moonfin, the Jellyfin app that is sideloaded on the Operator's Samsung TV, and the only thing Sentinel can install. Its new versions are not Pending Updates, which are the Host's own.
+_Avoid_: Client, Moonfin update source, Watched Service
+
+**Offer**:
+A newer version of the TV App that is downloaded, checked and waiting for the Operator to install or skip it.
+_Avoid_: Pending Update, Alert
+
 ### Phones
 
 **Phone**:

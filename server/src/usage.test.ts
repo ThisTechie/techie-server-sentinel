@@ -30,9 +30,11 @@ const packet = (o: unknown) => {
 
 const game = await minecraft(packet({ players: { online: 3, max: 20, sample: [{ name: 'Alex' }, { name: '.Steve_2' }, { name: '§aBuy ranks now!' }] }, favicon: 'x'.repeat(20_000) }))
 let sessions: unknown = []
+let plexReply: unknown = { MediaContainer: { size: 0 } }
 const web = http.createServer((q, r) => {
-  r.statusCode = q.headers.authorization === 'MediaBrowser Token="k"' && q.url === '/Sessions' ? 200 : 401
-  r.end(JSON.stringify(sessions))
+  const plex = q.url === '/status/sessions' && q.headers['x-plex-token'] === 'p' && q.headers.accept === 'application/json'
+  r.statusCode = plex || (q.headers.authorization === 'MediaBrowser Token="k"' && q.url === '/Sessions') ? 200 : 401
+  r.end(JSON.stringify(plex ? plexReply : sessions))
 })
 closers.push(() => web.close())
 let games: unknown[] = []
@@ -60,6 +62,8 @@ process.env.AMP_USER = 'sentinel'
 process.env.AMP_PASSWORD = 'right'
 process.env.JELLYFIN_URL = `http://127.0.0.1:${await listen(web)}`
 process.env.JELLYFIN_API_KEY = 'k'
+process.env.PLEX_URL = process.env.JELLYFIN_URL
+process.env.PLEX_TOKEN = 'p'
 process.env.SENTINEL_MINECRAFT_PORTS = String(game)
 const u = await import('./usage.ts')
 
@@ -78,12 +82,29 @@ test('Usage: a stream paused for over 30 minutes does not count', () => {
   assert.deepEqual(seen, { count: 3, names: ['ann', 'bo'] })
 })
 
+const plexOf = (...s: object[]) => ({ MediaContainer: { size: s.length, ...(s.length ? { Metadata: s } : {}) } })
+
+test('Usage: Plex viewers, and a pause counted from when it was first seen', () => {
+  const t = Date.now()
+  const min = 60_000
+  const ann = { sessionKey: '1', User: { title: 'ann' }, Player: { state: 'playing' } }
+  const bo = (state: string) => ({ sessionKey: '2', User: { title: 'bo' }, Player: { state } })
+  assert.deepEqual(u.plexViewersOf(plexOf(), t), { count: 0, names: [] })
+  assert.deepEqual(u.plexViewersOf(plexOf(ann, { ...ann, sessionKey: '3' }, bo('paused')), t), { count: 3, names: ['ann', 'bo'] })
+  assert.equal(u.plexViewersOf(plexOf(bo('paused')), t + 29 * min).count, 1)
+  assert.equal(u.plexViewersOf(plexOf(bo('paused')), t + 31 * min).count, 0)
+  assert.equal(u.plexViewersOf(plexOf(bo('buffering')), t + 32 * min).count, 1)
+  assert.equal(u.plexViewersOf(plexOf(bo('paused')), t + 33 * min).count, 1) // a new pause starts over
+  assert.throws(() => u.plexViewersOf({} as never), /unexpected reply/)
+})
+
 const gameOf = (name: string, n: number | null, o = {}) => ({ FriendlyName: name, Module: 'GenericModule', Running: true, AppState: 20, Metrics: n === null ? {} : { 'Active Users': { RawValue: n, MaxValue: 16 } }, ...o })
 const { ampServers } = await import('./amp.ts')
 const shared = () => JSON.parse(fs.readFileSync(path.join(dir, 'usage.json'), 'utf8'))
 
 test('Usage: every AMP game counts, with names for Minecraft', async () => {
   sessions = [{ UserName: 'ann', NowPlayingItem: {} }]
+  plexReply = plexOf({ sessionKey: '7', User: { title: 'cy' }, Player: { state: 'playing' } })
   games = [
     { InstanceName: 'ADS01', Module: 'ADS', Running: true, Metrics: { 'Active Users': { RawValue: 9 } } },
     gameOf('Valheim', 2),
@@ -94,7 +115,8 @@ test('Usage: every AMP game counts, with names for Minecraft', async () => {
   await u.checkUsage()
   assert.deepEqual(u.usageView().servers, [{ name: 'Valheim', count: 2, names: [] }, { name: 'Craft', count: 3, names: ['Alex', '.Steve_2'] }])
   assert.deepEqual(u.usageView().viewers, { count: 1, names: ['ann'] })
-  assert.deepEqual({ ...shared(), at: 0 }, { players: 5, streams: 1, at: 0 })
+  assert.deepEqual(u.usageView().plex, { count: 1, names: ['cy'] })
+  assert.deepEqual({ ...shared(), at: 0 }, { players: 5, streams: 2, at: 0 })
 
   games = [gameOf('Empty', 0)]
   await u.checkUsage()
@@ -108,6 +130,11 @@ test('Usage: unreadable is not the same as nobody', async () => {
   await u.checkUsage()
   assert.equal(u.usageView().servers, null)
   assert.equal(u.usageView().viewers, null)
+  // Someone on Plex still holds a Backup when Jellyfin cannot be read.
+  assert.deepEqual({ ...shared(), at: 0 }, { players: null, streams: 1, at: 0 })
+  plexReply = {}
+  await u.checkUsage()
+  assert.equal(u.usageView().plex, null)
   assert.deepEqual({ ...shared(), at: 0 }, { players: null, streams: null, at: 0 })
 })
 

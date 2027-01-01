@@ -14,11 +14,13 @@ import { exposureState } from './exposure.ts'
 import { history, RANGE_SECONDS, spaceHistory } from './history.ts'
 import { onSample, ring } from './live.ts'
 import { buildReport, type ReportKind } from './reports.ts'
+import { liveView, metricsView, recentView } from './recent.ts'
 import { snapshot } from './snapshot.ts'
 import { endMaintenance, MAX_MINUTES, startMaintenance } from './maintenance.ts'
 import { DecisionError, decide, mediaConfigured, mediaView, NeedsConfirmation, PROFILES, requestersView } from './media.ts'
 import { PairingError, pairPhone, unpairPhone } from './remotePhones.ts'
 import { PhoneError, phonesView, removePhone, savePhone, testPhone } from './phone.ts'
+import { checkTvApp, setTvAppInterval, skipTvApp, startTvInstall, TvAppError, TvInUse, tvAppView, unskipTvApp } from './tvApp.ts'
 import type { HistoryRange, MediaQuality, Settings, SettingsPayload } from './types.ts'
 import { checkDueSources } from './updates.ts'
 import { errMsg, log } from './util.ts'
@@ -180,10 +182,13 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   let m: RegExpMatchArray | null
 
   if (route === 'GET /api/state') return send(res, 200, await snapshot())
+  if (route === 'GET /api/recent') return send(res, 200, recentView())
+  if (route === 'GET /api/metrics/live') return send(res, 200, liveView())
   if (route === 'GET /api/live') return liveStream(req, res)
-  if (route === 'GET /api/history' || route === 'GET /api/space') {
+  if (route === 'GET /api/history' || route === 'GET /api/space' || route === 'GET /api/metrics') {
     const range = url.searchParams.get('range') as HistoryRange
     if (!Object.hasOwn(RANGE_SECONDS, range)) throw new HttpError(400, 'Unknown range')
+    if (route.endsWith('metrics')) return send(res, 200, await metricsView(range))
     return send(res, 200, route.endsWith('space') ? spaceHistory(range) : history(range))
   }
   if (route === 'GET /api/settings') return send(res, 200, settingsPayload())
@@ -286,6 +291,21 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
     }
     return send(res, 202, { ok: true })
   }
+  if (route === 'GET /api/tv-app') return send(res, 200, tvAppView())
+  if (route === 'PUT /api/tv-app' || route === 'POST /api/tv-app/install' || route === 'POST /api/tv-app/skip' || route === 'DELETE /api/tv-app/skip') {
+    const b = await readJson<{ interval?: unknown; version?: unknown; confirmed?: unknown }>(req)
+    try {
+      if (req.method === 'PUT') setTvAppInterval(b?.interval)
+      else if (req.method === 'DELETE') unskipTvApp()
+      else if (url.pathname.endsWith('/skip')) skipTvApp(b?.version)
+      else await startTvInstall(b?.version, b?.confirmed === true, 'the Dashboard')
+    } catch (e) {
+      if (e instanceof TvInUse) return send(res, 409, { error: e.message, needsConfirmation: true })
+      if (e instanceof TvAppError) throw new HttpError(409, e.message)
+      throw e
+    }
+    return send(res, 200, tvAppView())
+  }
   if (route === 'GET /api/app/apk') {
     const r = appRelease()
     if (!r) throw new HttpError(404, 'There is no new version of the app')
@@ -324,6 +344,7 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse, url: URL
   }
   if (route === 'POST /api/updates/check') {
     void checkDueSources(true)
+    void checkTvApp(true)
     return send(res, 202, { ok: true })
   }
   throw new HttpError(404, 'Not found')

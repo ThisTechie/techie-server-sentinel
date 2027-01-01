@@ -18,7 +18,7 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 
 ### Non-goals
 
-- **No remediation.** Sentinel never restarts services, applies updates or changes configuration on the Host (ADR-0003). Its only write actions are approving or denying Requests in Seerr (ADR-0006), scheduling Backups (ADR-0007) and waking the Home PC (ADR-0009).
+- **No remediation.** Sentinel never restarts services, applies updates or changes configuration on the Host (ADR-0003). Its only write actions are approving or denying Requests in Seerr (ADR-0006), scheduling Backups (ADR-0007), waking the Home PC (ADR-0009) and updating the TV App (ADR-0012).
 - **No collection of its own metrics.** Netdata is the metrics source (ADR-0001).
 - **No multi-host or multi-user support.** There is one Host and one Operator.
 - **No duplicate ThisTechie AI alerts.** That bot reports its own Outages, so Sentinel shows them on the Dashboard only.
@@ -69,6 +69,7 @@ It reports through a tailnet-only web **Dashboard** and its own **Discord bot** 
 - **History:** Sentinel averages the live samples into one-minute buckets and keeps them in SQLite for 8 days, then as hourly averages and peaks for good, because Netdata keeps no per-thread CPU, per-app CPU or gluetun tunnel history.
   - A peak is the highest one-minute average within the hour, or the lowest for available memory and fan speed.
   - Hours are summed up as they end, and at start for any that are missing.
+- **For the app:** the state also holds the last 15 minutes of CPU, memory, network and temperatures as 10-second averages, with the current load, clock and fan speed. The newest point is the latest sample. `GET /api/recent` gives this alone, and the app asks for it every 2 seconds while its Overview is open. For its Metrics page, `GET /api/metrics?range=` gives everything the Dashboard's page shows for a range in one answer, and `GET /api/metrics/live` the last 15 minutes of every metric, again every 2 seconds.
 - **If Netdata is unreachable:** the Dashboard shows "No live metrics" and the *Netdata unreachable* Alert Rule fires.
 
 ## 4. Watched Services and Service Checks
@@ -123,7 +124,7 @@ A Service Group shows the worst Status of its members, ranked Down, then Degrade
 | Container images | Look for a newer version tag written like the current one (5.3.0 finds 5.3.1) and built later, and compare the digest of the current tag to notice a rebuilt image | 24 h |
 | Tailscale, Netdata | Compare the installed version with the latest release | 24 h |
 
-These are observe-only. Sentinel never applies an update.
+These are observe-only. Sentinel never applies an update to the Host. The TV App is separate (§22).
 
 **How to update.** Each Pending Update has an info button that shows the commands to apply it by hand, with a Copy button and notes on side effects. Each Update Source with more than one update also gets an "Update all" command. Commands are built in `server/src/howto.ts`:
 
@@ -202,7 +203,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 
 | Channel | Content |
 |---|---|
-| #alerts | One message per Alert: Severity, rule, detail, and a link to the Dashboard. Each has **Acknowledge** and **Snooze** buttons (1 h, 4 h, 24 h). Resolved Alerts are posted as replies. Messages wait in the database until Discord accepts them, for up to 7 days, and say so when they are late. An Alert that ended before it could be sent arrives as one message, without a mention. |
+| #alerts | One message per Alert: Severity, rule, detail, and a link to the Dashboard. Each has **Acknowledge** and **Snooze** buttons (1 h, 4 h, 24 h). Resolved Alerts are posted as replies. Messages wait in the database until Discord accepts them, for up to 7 days, and say so when they are late. An Alert that ended before it could be sent arrives as one message, without a mention. Offers of a new TV App version are posted here too (§22) |
 | #reports | A daily Report at 09:00 and a weekly Report on Mondays. If Discord cannot be reached, it is tried again every minute for 6 hours |
 | #status | The **Status Board**: a single message, edited in place every minute, showing every Service Group and Watched Service, and the Home PC with a **Wake** button (§18) |
 
@@ -245,7 +246,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 **Pages.** These match the approved mockup in `web/`:
 
 1. **Overview**
-   - **In use:** whether anyone is watching Jellyfin or playing on an AMP game server, how many and who. It is checked every 30 s, from Jellyfin's session list and AMP's own player count, which covers every game AMP can count. Names come from the server list, for Minecraft only. Without an AMP account, only Minecraft servers are checked, and the text says Minecraft. A stream paused for over 30 minutes doesn't count. What people watch is not shown. If either cannot be read, it says so instead of "Not in use". While a Backup runs, the same bar shows its step and progress.
+   - **In use:** whether anyone is watching Jellyfin or Plex or playing on an AMP game server, how many and who. It is checked every 30 s, from Jellyfin's and Plex's session lists and AMP's own player count, which covers every game AMP can count. Names come from the server list, for Minecraft only. Without an AMP account, only Minecraft servers are checked, and the text says Minecraft. Without a Plex token, Plex is not mentioned. A stream paused for over 30 minutes doesn't count; Plex doesn't say since when, so Sentinel counts from when it first saw the pause. What people watch is not shown. If any cannot be read, it says so instead of "Not in use". While a Backup runs, the same bar shows its step and progress.
    - The service **schematic**: the Host with its Service Groups and services, shown with Status lamps. gluetun and qbittorrent are drawn connected, to show that qbittorrent's traffic runs through gluetun.
    - Temperatures with sparklines, fan, Storage bars with the Fill Forecast, and live CPU, Memory and Network charts.
    - Firing Alerts, an Updates summary, and Host info.
@@ -255,7 +256,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
    - Free space of `/` and the Synology, with their Warning and Critical limits. Ranges under a day show the last 24 h, because it is sampled every 10 minutes.
 3. **Services:** every service with its Status, last-check detail, 30-day uptime and a 24-hour status strip.
 4. **Alerts:** Firing Alerts and those Resolved in the last 7 days, with Acknowledge, Snooze and Maintenance. "Show older" adds earlier ones, 50 at a time.
-5. **Updates:** Pending Updates grouped by Update Source, with Security Updates and Reboot Required highlighted. An info button on each shows how to apply it (§6).
+5. **Updates:** Pending Updates grouped by Update Source, with Security Updates and Reboot Required highlighted. An info button on each shows how to apply it (§6). Also the TV App, which can be installed from here (§22).
 6. **Settings:**
    - Alert rules, Notifications (Mention Policy, reminders, Discord channels and Operator ID), and Reports.
    - Phones that are sent Alerts (§19), with a test and Remove.
@@ -305,6 +306,7 @@ Names, device ids and paths must match a strict pattern before they are placed i
 | SMART | 1 h |
 | apt | 6 h |
 | Other Update Sources | 24 h |
+| TV App | 1 day, set on the Updates page (§22) |
 | Status Board and Media Board edit | 60 s |
 
 All intervals are configurable in Settings. Saving Settings is refused if they were changed elsewhere since the page was opened.
@@ -475,11 +477,11 @@ The rating is cautious: it assumes the whole Request is on the disk at once, tho
 |---|---|
 | How often | Every 6 or 12 hours, every night, twice a week (Sunday and Thursday nights), once a week |
 | Start time, night | 04:00 and Sunday by default. A start before noon falls on the morning after the chosen night |
-| Smart delay | Waits while anyone is on a game server or watching Jellyfin, for 1 to 12 hours at most (4 by default) or with no limit. An overdue Backup still raises an Alert |
+| Smart delay | Waits while anyone is on a game server or watching Jellyfin or Plex, for 1 to 12 hours at most (4 by default) or with no limit. An overdue Backup still raises an Alert |
 | Pause | 1 to 30 days, or resume |
 | Back up now | Ignores a pause and the smart delay. Asks first if people are online |
 
-The service checks Jellyfin and Minecraft itself. Sentinel shares its own counts in `data/usage.json`, so players in other AMP games hold a Backup too.
+The service checks Jellyfin and Minecraft itself. Sentinel shares its own counts in `data/usage.json`, so players in other AMP games and people watching Plex hold a Backup too. The service takes the higher of the two counts, and ignores Sentinel's when it is over 3 minutes old. So while Sentinel is stopped, Plex does not hold a Backup.
 
 **Overdue** means no good Backup for 1 day (every 6 h), 1.5 days (12 h), 2 days (nightly), 5 days (twice a week) or 9 days (weekly). The service works out the time; a pause stops the clock.
 
@@ -525,10 +527,12 @@ phone ── Funnel :443/phone ── Gate (own user, no network) ── Unix so
 
 | Action | Signed with |
 |---|---|
-| `view`, `acknowledge`, `snooze` | either key |
-| `wake`, `decide`, `maintenance` | *confirmed*, which the phone releases only after its screen lock |
+| To read: `view`, `recent`, `live`, `metrics`, `services`, `media`, `alerts`, `older` | either key |
+| `acknowledge`, `snooze` (one subject), `unsnooze`, `tvSkip` | either key |
+| `wake`, `decide`, `maintenance`, `snoozeRule` (a whole Alert Rule), `tvInstall` | *confirmed*, which the phone releases only after its screen lock |
 
-- `view` gives what the app shows and no more. Pending updates are only counted, so that nobody learns which security updates are missing.
+- `view` gives what the app shows and no more. Pending updates are only counted, so that nobody learns which security updates are missing. The TV App (§22) is named only while there is an Offer or an install to show. The last 15 minutes of metrics (§3) are included, and `recent` gives those alone.
+- The others that read each give one page of the Dashboard. There is none for Updates: the list, its commands and checking for more need the tailnet.
 - **Closing it.** Turning off Funnel for `/phone`, or stopping the Gate's socket, leaves the Dashboard and Alerts as they are.
 - **Removing a phone**, in Settings, Phones, or in the app, takes effect at once.
 
@@ -541,3 +545,26 @@ Sentinel hands new versions of the Android app to the Operator's phones.
 - **Downloading** is over the tailnet only. The Gate does not carry it.
 - **Trust.** The app checks the SHA-256, the package name and the version. Android refuses an APK that is not signed with the key of the app it replaces, so somebody who took over the Host could hold updates back but not forge one.
 - Sentinel cannot install anything. Android asks on the phone.
+
+## 22. TV App
+
+Optional. Moonfin on the Operator's Samsung TV, set with `SENTINEL_TV_HOST` in `.env`. Without it, nothing about it appears. Sentinel finds new versions and gets them ready, and the Operator decides (ADR-0012).
+
+**Checking.** Every day by default, or every week, every 2 weeks or once a month (30 days), chosen on the Updates page. "Check now" there includes it. A failed check is tried again after an hour and shown on the page; it raises no Alert.
+
+1. The latest release is read from GitHub. Pre-releases are left out.
+2. If it is newer than the version on the TV, its package is downloaded to `data/tv-app/`. Its SHA-256 must match GitHub's, and it must say that it is Moonfin in that version.
+3. It is then an Offer: one message in the Alerts channel that mentions the Operator, and buttons on the Updates page.
+
+**The version on the TV** is read from the TV once a day while it is on, whatever the schedule, so a version installed some other way is noticed. While the TV is off, what was last seen holds. Nothing is offered until it has been seen once, or if the app is not on the TV.
+
+**Installing.** From the message, the Updates page or the phone app, after a confirmation. Through the Gate that is the phone's screen lock. The app's Overview shows an Offer; how often to check, and skipped versions, are on its Updates page, which needs the tailnet.
+
+1. The confirmation warns if the TV is playing something from Jellyfin or Plex. Other apps cannot be seen, and it says so.
+2. If the TV is off or not in Developer mode, it says that and stops. The Offer stays.
+3. The package is signed and sent to the TV, and the TV is asked which version it now has. Only the right answer counts as installed. If the TV took the package but does not answer, that is what is shown, and it is asked again within 10 minutes while it is on.
+4. The message and the page show the result. Known failures, such as a full TV, are explained.
+
+One install runs at a time. If Sentinel restarts halfway, the install itself goes on, and the TV is asked for its version afterwards.
+
+**Skipping** hides one version. The next is offered as usual, and the Updates page can offer a skipped one again.

@@ -151,7 +151,7 @@ export function Backups() {
       <label className="field">
         <span>Smart delay</span>
         <span className="toggle"><input type="checkbox" checked={draft.smartDelay} onChange={(e) => set({ smartDelay: e.target.checked })} /> Wait until nobody is playing or watching</span>
-        <span className="hint">Checks game servers and Jellyfin streams. Starts once everyone has been gone for 10 minutes.</span>
+        <span className="hint">Checks game servers, Jellyfin and, if it is set up, Plex. Starts once everyone has been gone for 10 minutes.</span>
       </label>
       {draft.smartDelay && (
         <Row label="Longest wait" hint={draft.maxDelayHours === null ? 'Waits as long as it takes. You still get an alert if the backup becomes overdue.' : undefined}>

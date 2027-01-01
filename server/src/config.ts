@@ -1,3 +1,4 @@
+import { isIPv4 } from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { RuleInfo, RuleSetting, Settings } from './types.ts'
@@ -17,6 +18,12 @@ function portRange(v: string): [number, number] {
 function mac(name: string): string {
   const v = env(name)
   if (v && !/^[0-9a-f]{2}([:-][0-9a-f]{2}){5}$/i.test(v)) throw new Error(`${name} is not a MAC address: ${v}`)
+  return v
+}
+
+function ipv4(name: string): string {
+  const v = env(name)
+  if (v && !isIPv4(v)) throw new Error(`${name} is not an IPv4 address: ${v}`)
   return v
 }
 
@@ -46,6 +53,9 @@ export const ENV = {
   /** The Home PC: its Tailscale device name, and its network card's address. Both are needed (ADR-0009). */
   homePcName: env('SENTINEL_HOME_PC_NAME'),
   homePcMac: mac('SENTINEL_HOME_PC_MAC'),
+  /** The Samsung TV whose app Sentinel can update (ADR-0012), and where its packages and certificate are kept. */
+  tvHost: ipv4('SENTINEL_TV_HOST'),
+  tvDir: env('SENTINEL_TV_DIR', path.join(ROOT, 'data', 'tv-app')),
   nasHost: env('SENTINEL_NAS_HOST'),
   nasMount: env('SENTINEL_NAS_MOUNT'),
   ramClock: env('SENTINEL_RAM_CLOCK', '3200 MT/s'),
@@ -63,6 +73,9 @@ export const ENV = {
   qbitPassword: env('QBITTORRENT_PASSWORD'),
   jellyfinUrl: env('JELLYFIN_URL', 'http://127.0.0.1:8096'),
   jellyfinKey: env('JELLYFIN_API_KEY'),
+  /** Plex has no token that may only look, so this is used for its list of sessions and nothing else. */
+  plexUrl: env('PLEX_URL', 'http://127.0.0.1:32400'),
+  plexToken: env('PLEX_TOKEN'),
   /** AMP's panel, and an account that may only view its instances. */
   ampUrl: env('AMP_URL', 'http://127.0.0.1:8080').replace(/\/+$/, ''),
   ampUser: env('AMP_USER'),

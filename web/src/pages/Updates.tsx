@@ -1,5 +1,6 @@
 import { Fragment, useState } from 'react'
 import { ago, api, duration, useSnapshot, type HowTo, type PendingUpdate } from '../api'
+import { TvApp } from '../TvApp'
 import { Loading } from './Overview'
 
 export default function Updates() {
@@ -21,7 +22,7 @@ export default function Updates() {
         <button className="btn" onClick={checkNow} disabled={checking}>{checking ? 'Checking…' : 'Check now'}</button>
       </div>
       <p className="muted" style={{ marginTop: 0, marginBottom: 16 }}>
-        Select <InfoGlyph /> on an update to see the commands that apply it. Sentinel only shows them; you run them on the Host.
+        Select <InfoGlyph /> on an update to see the commands that apply it. Sentinel only shows them; you run them on the Host. Only the TV's app can be installed from here.
       </p>
       {rebootRequiredSince && (
         <div className="banner" role="status" style={{ flexWrap: 'wrap' }}>
@@ -68,6 +69,7 @@ export default function Updates() {
             </section>
           )
         })}
+        <TvApp />
       </div>
     </div>
   )

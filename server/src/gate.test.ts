@@ -85,9 +85,13 @@ test('a paired phone sees what its app shows, and no more', async () => {
   const raw = request({ do: 'view' })
   const { status, body } = await ask(raw)
   assert.equal(status, 200)
-  assert.deepEqual(Object.keys(body.state).sort(), ['alerts', 'app', 'generatedAt', 'groups', 'homePc', 'maintenance', 'rebootRequiredSince', 'services', 'updates', 'volumes'])
+  assert.deepEqual(Object.keys(body.state).sort(), ['alerts', 'app', 'backupRunning', 'generatedAt', 'groups', 'homePc', 'maintenance', 'rebootRequiredSince', 'recent', 'services', 'snoozes', 'tvApp', 'updates', 'usage', 'volumes'])
   assert.deepEqual(body.media, { pending: [] })
+  assert.equal(body.state.tvApp, null, 'no TV is set up')
   assert.ok(body.state.services.length)
+  assert.deepEqual(Object.keys(body.state.services[0]).sort(), ['detail', 'id', 'lastCheck', 'name', 'status', 'uptime30d'])
+  assert.equal(body.state.recent.series.cpu.length, 90)
+  assert.equal((await ask(request({ do: 'recent' }))).body.series.cpu.length, 90)
   assert.ok(remoteView().phones[0].lastUsedAt)
 })
 
@@ -148,13 +152,16 @@ test('a request works once, also after a restart, and only for a short time', as
 })
 
 test('waking, Requests and Maintenance need the screen lock', async () => {
-  for (const wish of [{ do: 'wake' }, { do: 'maintenance', minutes: 30 }, { do: 'decide', request: 1, choice: '4k' }]) assert.equal((await ask(request(wish))).status, 403, wish.do)
+  for (const wish of [{ do: 'wake' }, { do: 'snoozeRule', rule: 'service_down', hours: 1 }, { do: 'maintenance', minutes: 30 }, { do: 'decide', request: 1, choice: '4k' }, { do: 'tvInstall', version: '3.3.0' }]) assert.equal((await ask(request(wish))).status, 403, wish.do)
   assert.equal(maintenance(), null)
   assert.equal((await ask(request({ do: 'maintenance', minutes: 30 }, { strength: 'confirmed' }))).status, 200)
   assert.ok(maintenance())
   assert.equal((await ask(request({ do: 'maintenance', minutes: 0 }, { strength: 'confirmed' }))).status, 200)
   assert.equal(maintenance(), null)
   assert.match((await ask(request({ do: 'wake' }, { strength: 'confirmed' }))).body.error, /No PC to wake/)
+  const tv = await ask(request({ do: 'tvInstall', version: '3.3.0', confirmed: true }, { strength: 'confirmed' }))
+  assert.deepEqual([tv.status, tv.body.error], [409, 'No TV is set up'])
+  assert.match((await ask(request({ do: 'tvSkip', version: '3.3.0' }))).body.error, /no longer on offer/)
   assert.equal((await ask(request({ do: 'decide', request: 1, choice: 'deny' }, { strength: 'confirmed' }))).status, 409)
 })
 
@@ -168,11 +175,48 @@ test('an Alert can be acknowledged and snoozed', async () => {
   assert.equal((await ask(request({ do: 'snooze', alert: a.id, hours: 4 }))).status, 200)
 })
 
+test('a whole rule can be snoozed with the screen lock, and any snooze ended without', async () => {
+  const strong = { strength: 'confirmed' } as const
+  const snoozes = async () => (await ask(request({ do: 'alerts' }))).body.snoozes.map((s: any) => [s.rule, s.subject?.key ?? ''])
+  db.exec('DELETE FROM subject_snoozes')
+  assert.equal((await ask(request({ do: 'snoozeRule', rule: 'service_down', hours: 13.5 }, strong))).status, 200)
+  const a = openAlerts().find((x) => x.rule === 'service_down')!
+  assert.equal((await ask(request({ do: 'snooze', alert: a.id, hours: 1.5 }))).status, 200)
+  assert.deepEqual((await snoozes()).sort(), [['service_down', ''], ['service_down', a.subject_key]])
+  assert.equal((await ask(request({ do: 'unsnooze', rule: 'service_down' }))).status, 200)
+  assert.deepEqual(await snoozes(), [['service_down', a.subject_key]], 'the whole rule only')
+  assert.equal((await ask(request({ do: 'unsnooze', rule: 'service_down', subject: a.subject_key }))).status, 200)
+  assert.deepEqual(await snoozes(), [])
+  for (const wish of [{ rule: 'nothing', hours: 1 }, { hours: 1 }, { rule: 'service_down', hours: 1e9 }]) assert.equal((await ask(request({ do: 'snoozeRule', ...wish }, strong))).status, 400)
+  for (const wish of [{}, { rule: 5 }, { rule: 'service_down', subject: null }]) assert.equal((await ask(request({ do: 'unsnooze', ...wish }))).status, 400)
+})
+
+test('the other pages come through, but never which updates are missing', async () => {
+  const page = async (wish: Wish) => {
+    const { status, body } = await ask(request(wish))
+    assert.equal(status, 200, JSON.stringify(wish))
+    return body
+  }
+  const { services, groups } = await page({ do: 'services' })
+  assert.equal(services[0].timeline.length, 48)
+  assert.equal(typeof services[0].critical, 'boolean')
+  assert.ok(groups.length)
+  const { alerts } = await page({ do: 'alerts' })
+  assert.ok(alerts[0].rule && alerts[0].subjectKey)
+  assert.deepEqual(await page({ do: 'older', before: 1, id: 0 }), { alerts: [], more: false })
+  assert.equal((await page({ do: 'live' })).t.length, 90)
+  for (const range of ['15m', '7d', 'all']) assert.ok((await page({ do: 'metrics', range })).space, range)
+  assert.ok((await page({ do: 'media' })).sources)
+  for (const wish of [{ do: 'metrics' }, { do: 'metrics', range: 'toString' }, { do: 'older' }, { do: 'older', before: 'x', id: 1 }]) assert.equal((await ask(request(wish))).status, 400)
+  for (const wish of [{ do: 'updates' }, { do: 'state' }, { do: 'checkUpdates' }]) assert.equal((await ask(request(wish))).status, 404)
+  assert.equal((await ask(request({ do: 'decide', request: 1, choice: 'deny', reason: 'x'.repeat(301) }, { strength: 'confirmed' }))).status, 400)
+})
+
 test('odd wishes do nothing', async () => {
   const strong = { strength: 'confirmed' } as const
   for (const wish of [{ do: 'settings' }, { do: '__proto__' }, { do: 'constructor' }, { do: ['view'] }, {}]) assert.equal((await ask(request(wish, strong))).status, 404)
   for (const minutes of [1, -5, 1e9, 30.5, '30', null, undefined]) assert.equal((await ask(request({ do: 'maintenance', minutes }, strong))).status, 400)
-  for (const hours of [0, 25, 1.5, '4', undefined]) assert.equal((await ask(request({ do: 'snooze', alert: 1, hours }))).status, 400)
+  for (const hours of [0, 0.1, 49, '4', null, undefined]) assert.equal((await ask(request({ do: 'snooze', alert: 1, hours }))).status, 400)
   for (const alert of ['1 OR 1=1', -1, null, 999_999]) assert.equal((await ask(request({ do: 'acknowledge', alert }))).status, 404)
   for (const choice of ['toString', '8k', 4, undefined]) assert.equal((await ask(request({ do: 'decide', request: 1, choice }, strong))).status, 400)
   for (const bad of [{ nonce: 'short' }, { nonce: 5 }, { at: 'now' }, { at: null }]) assert.equal(await answer(request({ do: 'view', ...bad })), null)

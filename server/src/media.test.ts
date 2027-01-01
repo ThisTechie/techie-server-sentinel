@@ -316,6 +316,20 @@ test('problems: Stalled, Blocked and Failed raise and resolve Alerts, without te
   assert.equal(trackerNote(rec(f.id)), 'This one is delayed.')
 })
 
+test('deciding: a Request with nothing set but its title is approved, and Seerr\'s reason for a refusal is passed on', async () => {
+  s.titles['movie/45'] = { title: 'Plain', releaseDate: '2025-01-01', runtime: 90 }
+  const q = request('movie', 45, { rootFolder: null, tags: null })
+  await step()
+  q.profileId = 1
+  s.refuse = 'request.body.x must be a number'
+  await assert.rejects(decide(q.id, '4k', { confirmed: true }), /Not approved: HTTP 400 from Seerr: request\.body\.x must be a number/)
+  assert.equal(q.status, 1)
+  s.refuse = ''
+  await decide(q.id, '4k', { confirmed: true })
+  assert.equal(q.status, 2)
+  await syncMedia(discord)
+})
+
 test('deciding: Too big asks first, a refused quality is not approved, and Deny keeps the reason', async () => {
   s.titles['tv/50'] = { name: 'Endless', firstAirDate: '1990-01-01', seasons: { 1: Array(400).fill('1990-01-01') } }
   s.runtimes[1050] = 100_000

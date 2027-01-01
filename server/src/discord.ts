@@ -23,6 +23,7 @@ import { acknowledge, getAlert, onAlertEvent, openAlerts, setDiscordMessage, sno
 import { ENV, RULES } from './config.ts'
 import { db, getSettings, kvGet, kvSet, onSettings } from './db.ts'
 import { onMediaButton, onMediaModal, syncMedia, testPayload, type EditResult, type Messenger, type Payload, type SendResult } from './discordMedia.ts'
+import { onTvAppButton, syncTvApp } from './discordTvApp.ts'
 import { exposureState } from './exposure.ts'
 import { homePc, onHomePc, startWake, WakeError } from './homePc.ts'
 import { ring } from './live.ts'
@@ -33,6 +34,7 @@ import { enqueue, flush, type Delivery, type DeliveryResult } from './outbox.ts'
 import { buildReport, type Report, type ReportKind } from './reports.ts'
 import { onServiceChange, servicesView, shownServices, state as serviceState } from './services.ts'
 import { groupsView } from './snapshot.ts'
+import { onTvApp, tvAppView } from './tvApp.ts'
 import type { HomePcCondition, Severity, Status } from './types.ts'
 import { rebootRequiredSince, updatesView } from './updates.ts'
 import { errMsg, fmtDuration, log } from './util.ts'
@@ -519,6 +521,8 @@ async function onCommand(i: ChatInputCommandInteraction): Promise<void> {
       const reboot = rebootRequiredSince()
       const lines = u.slice(0, 30).map((x) => `${x.security ? '🛡️ ' : ''}\`${x.source}\` ${x.name}: ${x.from} → ${x.to}`)
       if (u.length > 30) lines.push(`…and ${u.length - 30} more on the Dashboard.`)
+      const tv = tvAppView()
+      if (tv?.offered) lines.push(`\`TV\` ${tv.name}: ${tv.installed!.version} → ${tv.offered}`)
       if (reboot) lines.unshift(`⚠️ Reboot Required for ${fmtDuration(Date.now() - reboot)}`)
       return void (await i.reply({ ephemeral: true, content: (lines.length ? lines.join('\n') : 'Everything up to date.').slice(0, 2000) }))
     }
@@ -548,6 +552,7 @@ async function onInteraction(i: Interaction): Promise<void> {
     if (i.isChatInputCommand()) return await onCommand(i)
     if (i.isModalSubmit()) return i.customId.startsWith('media:') ? await onMediaModal(i) : undefined
     if (i.customId.startsWith('media:')) return await onMediaButton(i)
+    if (i.customId.startsWith('tv:')) return await onTvAppButton(i)
     if (i.customId.startsWith('pc:')) return await onHomePcButton(i)
     const [kind, a, b] = i.customId.split(':')
     if (kind === 'ack') {
@@ -614,6 +619,8 @@ export async function sendTestMessage(discordId: string): Promise<'sent' | 'refu
   setReachable(discordId, r !== 'refused')
   return r === 'refused' ? 'refused' : 'sent'
 }
+
+const tvAppSoon = () => void (ready && syncTvApp(messenger).catch((e) => log.warn('TV App message failed:', errMsg(e))))
 
 // ---------- lifecycle ----------
 
@@ -687,6 +694,7 @@ export async function startDiscord(): Promise<void> {
   })
   onSettings(() => refreshSoon(500))
   onHomePc(statusSoon)
+  onTvApp(tvAppSoon)
   onMaintenance(() => {
     refreshSoon(500)
     flushAlerts()
@@ -704,6 +712,7 @@ export async function startDiscord(): Promise<void> {
   setInterval(() => {
     if (!ready) return
     statusSoon()
+    tvAppSoon()
     void refreshMedia()
     const g = getSettings().discord.guildId
     if (g !== lastGuild) {

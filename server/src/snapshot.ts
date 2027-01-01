@@ -9,8 +9,10 @@ import { homePc } from './homePc.ts'
 import { containersView, hostInfo, sensorsView } from './hostinfo.ts'
 import { netdataOk } from './live.ts'
 import { maintenance } from './maintenance.ts'
+import { recentView } from './recent.ts'
 import { servicesView } from './services.ts'
 import { smartView, volumesView } from './storage.ts'
+import { tvAppView } from './tvApp.ts'
 import type { ServiceGroup, Snapshot } from './types.ts'
 import { rebootRequiredSince, updatesView } from './updates.ts'
 import { usageView } from './usage.ts'
@@ -43,8 +45,10 @@ export async function snapshot(): Promise<Snapshot> {
     exposures: exposureState().exposures,
     sensors: sensorsView(),
     netdataOk: netdataOk(),
+    recent: recentView(),
     historyFrom: historyFrom(),
     discord: discordStatus(),
     app: appRelease(),
+    tvApp: tvAppView(),
   }
 }

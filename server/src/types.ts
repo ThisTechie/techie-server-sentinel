@@ -156,7 +156,10 @@ export interface Usage {
   servers: ({ name: string } & UsageCount)[] | null
   /** False when Sentinel has no AMP account, so it can only ask Minecraft servers. */
   amp: boolean
+  /** People watching Jellyfin. */
   viewers: UsageCount | null
+  /** People watching Plex. Missing when Sentinel has no Plex token. */
+  plex?: UsageCount | null
   checkedAt: number | null
 }
 
@@ -176,6 +179,35 @@ export interface HomePc {
   condition: HomePcCondition
   /** The Wake under way, or one that ended recently. */
   wake: HomePcWake | null
+}
+
+export type TvAppInterval = 'daily' | 'weekly' | 'biweekly' | 'monthly'
+
+export interface TvAppInstall {
+  version: string
+  startedAt: number
+  endedAt: number | null
+  /** Null while it is under way, and when it ended without the TV saying which version it has. */
+  ok: boolean | null
+  message: string
+}
+
+/** The app Sentinel can update on the Operator's TV (docs/spec.md §22). */
+export interface TvAppView {
+  name: string
+  interval: TvAppInterval
+  /** The last check that worked. `error` says why a later one did not. */
+  checkedAt: number | null
+  error: string | null
+  /** As last seen, because the TV is often off. `version` is null when the app was not on it. */
+  installed: { version: string | null; at: number } | null
+  latest: { version: string; publishedAt: number; notes: string } | null
+  /** The version that can be installed now. */
+  offered: string | null
+  /** The latest version, when the Operator skipped it. */
+  skipped: string | null
+  /** The install under way, or the last one since Sentinel started. */
+  install: TvAppInstall | null
 }
 
 export interface Snapshot {
@@ -201,11 +233,14 @@ export interface Snapshot {
   exposures: Exposure[]
   sensors: SensorInfo[]
   netdataOk: boolean
+  recent: Recent
   /** When the oldest hourly metrics are from. */
   historyFrom: number | null
   discord: { connected: boolean; guildName: string | null }
   /** The version of the Android app on offer, whatever the phones have. */
   app: AppRelease | null
+  /** Null when no TV is set up. */
+  tvApp: TvAppView | null
 }
 
 export interface AppRelease {
@@ -253,6 +288,22 @@ export interface LiveSample {
   load: [number, number, number]
 }
 
+/** The last 15 minutes of the main metrics, for the app. */
+export interface Recent {
+  /** Seconds that each point is the average of. The newest is the latest sample instead. */
+  step: number
+  /** When the last step ends, in unix seconds. */
+  until: number
+  /** When this was read, in unix seconds. */
+  at: number
+  /** GiB. */
+  memTotal: number
+  /** Oldest first, and null where nothing was read. */
+  series: Record<'cpu' | 'memUsed' | 'memCached' | 'netLanIn' | 'netVpnIn' | 'netTsOut' | 'tPkg' | 'tNvme' | 'tMem' | 'tAmbient', (number | null)[]>
+  /** Null when Netdata cannot be reached. */
+  now: { load: [number, number, number]; clock: number; fanRpm: number | null; fanPwm: number | null } | null
+}
+
 export type HistoryRange = '15m' | '1h' | '6h' | '24h' | '7d' | '30d' | '90d' | '1y' | 'all'
 
 /** Column-oriented history: `t` in unix seconds plus one array per series key. */
@@ -261,6 +312,26 @@ export interface History {
   series: Record<string, (number | null)[]>
   /** Over 7 days: the highest one-minute average within each point, or the lowest where low is what matters. */
   peaks?: Record<string, (number | null)[]>
+}
+
+/** Every metric over the last 15 minutes, in the same steps as `Recent`. */
+export interface LiveMetrics extends History {
+  step: number
+  until: number
+  at: number
+}
+
+/** All that the app's Metrics page shows. The steps are there only for `15m`. */
+export interface MetricsView extends History, Partial<Pick<LiveMetrics, 'step' | 'until' | 'at'>> {
+  /** GiB. */
+  memTotal: number
+  /** Where the CPU temperature Alert Rules begin, in °C. */
+  limits: { warn: number | null; crit: number | null }
+  /** When the oldest hourly metrics are from. */
+  historyFrom: number | null
+  space: SpaceHistory
+  smart: Smart
+  containers: Container[]
 }
 
 /** Free space in GB. Ranges under a day show the last 24 hours. */

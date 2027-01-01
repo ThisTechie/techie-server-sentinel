@@ -1,6 +1,6 @@
 # Techie Server Sentinel
 
-Watches a home server (the Host): hardware, temperatures, Watched Services, storage, updates and Tailscale Funnel exposure. It reports through a Dashboard (tailnet only) and its own Discord bot. It also follows media Requests from Seerr to Jellyfin. It only observes, with three exceptions: through it the Operator can approve or deny Seerr Requests (ADR-0006), schedule Backups (ADR-0007) and wake their PC (ADR-0009).
+Watches a home server (the Host): hardware, temperatures, Watched Services, storage, updates and Tailscale Funnel exposure. It reports through a Dashboard (tailnet only) and its own Discord bot. It also follows media Requests from Seerr to Jellyfin. It only observes, with four exceptions: through it the Operator can approve or deny Seerr Requests (ADR-0006), schedule Backups (ADR-0007), wake their PC (ADR-0009) and update Moonfin on their TV (ADR-0012).
 
 - Design: [docs/spec.md](docs/spec.md), language: [CONTEXT.md](CONTEXT.md), decisions: [docs/adr/](docs/adr/)
 - Dashboard: https://your-host.your-tailnet.ts.net:8445 (set by SENTINEL_TAILNET_NAME)
@@ -68,9 +68,15 @@ Sentinel follows Requests from Seerr through qBittorrent to Jellyfin, on the Med
 
 The first run with `SEERR_API_KEY` set marks every Request already decided as backlog: shown on the page, with no Alerts or messages.
 
-## Players
+## Who is on
 
-Overview shows whether anyone is watching Jellyfin or playing on an AMP server, and Backups can wait for them. AMP only tells a signed-in account, so create one for Sentinel:
+Overview shows whether anyone is watching Jellyfin or Plex or playing on an AMP server, and Backups can wait for them.
+
+**Jellyfin** uses the key from Media requests.
+
+**Plex** needs its token in `.env` as `PLEX_TOKEN`, then a restart of Sentinel. The server keeps its own in `Preferences.xml`, as `PlexOnlineToken`. Plex has no token that may only look: this one can do anything on the Plex server. Sentinel uses it only to ask the Host's own Plex who is watching, and never shows it. Without it, Plex is left out.
+
+**Players.** AMP only tells a signed-in account, so create one for Sentinel:
 
 1. In AMP, add a user such as `sentinel` with a password of its own and two-factor sign-in off. Under its permissions, All Instances, allow only Manage for each game server. Do the same for every server you add later.
 2. Put its name and password in `.env` as `AMP_USER` and `AMP_PASSWORD`, then restart Sentinel.
@@ -86,6 +92,16 @@ Sentinel can show whether a PC on the home network is awake, and wake it with Wa
 3. Set `SENTINEL_HOME_PC_NAME`, `SENTINEL_HOME_PC_MAC` and `SENTINEL_LAN_IF` in `.env`, then restart Sentinel.
 
 Wake on LAN does not cross routers, so the Host must be on the same network as the PC.
+
+## TV
+
+Sentinel can tell you about new versions of [Moonfin](https://github.com/Moonfin-Client/Smart-TV) for a Samsung TV (2017 or later), and install them when you press a button ([spec §22](docs/spec.md)). It needs `unzip` on the Host, to check each package (`sudo apt install unzip`).
+
+1. On the TV, open Apps, press 1 2 3 4 5, turn Developer mode on, enter the Host's address, and restart the TV.
+2. Reserve the TV's address in your router, then set it as `SENTINEL_TV_HOST` in `.env` and restart Sentinel.
+3. Moonfin must already be on the TV, signed with the certificate Sentinel uses: the one in the `ghcr.io/georift/install-jellyfin-tizen` image.
+
+Choose how often to check on the Updates page. The first use downloads Samsung's tools, a 2.7 GB image. Keep a backup of `data/tv-app/signing`: without that certificate, Moonfin has to be deleted from the TV before it can be updated.
 
 ## Phone
 
